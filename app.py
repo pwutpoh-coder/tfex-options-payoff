@@ -634,7 +634,7 @@ with tab_m2:
 
 market_trades = pd.DataFrame()
 if not combined_trades_df.empty and "Market" in combined_trades_df.columns:
-    market_trades = combined_trades_df[combined_trades_df["Market"] == selected_market]
+    market_trades = combined_trades_df[combined_trades_df["Market"] == selected_market].copy()
     if not market_trades.empty:
         market_trades["ID"] = pd.to_numeric(market_trades["ID"], errors='coerce').fillna(0).astype(int)
         market_trades["RefID"] = pd.to_numeric(market_trades["RefID"], errors='coerce').fillna(0).astype(int)
@@ -664,6 +664,73 @@ if not market_trades.empty:
             "คงเหลือ": int(net_open_cnt)
         })
     st.markdown(pd.DataFrame(contract_summary_data).to_html(escape=False, index=False), unsafe_allow_html=True)
+else:
+    st.info("ไม่มีสัญญาในตลาดนี้")
+
+st.markdown("<br>", unsafe_allow_html=True)
+
+# --- ตารางสรุปแยกตามประเภทการเทรดและซีรีส์ (จำนวนเปิด/ปิด ราคาเฉลี่ยเปิด/ปิด จำนวนคงเหลือ) ---
+st.subheader("📑 สรุปตำแหน่งคงเหลือและราคาเฉลี่ยตามประเภท & ซีรีส์")
+if not market_trades.empty:
+    mt_clean = market_trades.copy()
+    mt_clean["Type_Clean"] = mt_clean["Type"].astype(str).str.strip()
+    mt_clean["Series_Clean"] = mt_clean["Series"].astype(str).str.strip()
+    mt_clean["Status_Clean"] = mt_clean["Status"].astype(str).str.strip()
+    mt_clean["Strike_Num"] = pd.to_numeric(mt_clean["Strike"], errors='coerce').fillna(0.0)
+    mt_clean["Premium_Num"] = pd.to_numeric(mt_clean["Premium"], errors='coerce').fillna(0.0)
+    mt_clean["Contracts_Num"] = pd.to_numeric(mt_clean["Contracts"], errors='coerce').fillna(0).astype(int)
+
+    # กำหนดคีย์จัดกลุ่ม: Futures จัดกลุ่มตาม (Type, Series) ส่วน Options จัดกลุ่มตาม (Type, Series, Strike)
+    mt_clean["Strike_Group"] = np.where(
+        mt_clean["Type_Clean"].str.contains("Futures", case=False, na=False),
+        -1.0,
+        mt_clean["Strike_Num"]
+    )
+
+    series_summary_rows = []
+    grouped = mt_clean.groupby(["Type_Clean", "Series_Clean", "Strike_Group"], sort=True)
+
+    for (t_name, s_name, stk_grp), grp_df in grouped:
+        open_grp = grp_df[grp_df["Status_Clean"] == "Open"]
+        close_grp = grp_df[grp_df["Status_Clean"] == "Close"]
+
+        open_qty_sum = int(open_grp["Contracts_Num"].sum())
+        close_qty_sum = int(close_grp["Contracts_Num"].sum())
+        rem_qty_sum = max(0, open_qty_sum - close_qty_sum)
+
+        is_futures = "Futures" in t_name
+        price_col = "Strike_Num" if is_futures else "Premium_Num"
+
+        if open_qty_sum > 0:
+            avg_open_val = (open_grp[price_col] * open_grp["Contracts_Num"]).sum() / open_qty_sum
+            avg_open_str = f"{avg_open_val:,.4f}" if selected_market == "TFEX USD/THB" and is_futures else f"{avg_open_val:,.2f}"
+        else:
+            avg_open_str = "-"
+
+        if close_qty_sum > 0:
+            avg_close_val = (close_grp[price_col] * close_grp["Contracts_Num"]).sum() / close_qty_sum
+            avg_close_str = f"{avg_close_val:,.4f}" if selected_market == "TFEX USD/THB" and is_futures else f"{avg_close_val:,.2f}"
+        else:
+            avg_close_str = "-"
+
+        strike_display = "-" if is_futures else f"{stk_grp:,.2f}"
+
+        series_summary_rows.append({
+            "ประเภทการเทรด": get_type_badge_html(t_name),
+            "ซีรีส์": s_name,
+            "Strike": strike_display,
+            "จำนวนเปิด": open_qty_sum,
+            "จำนวนปิด": close_qty_sum,
+            "ราคาเฉลี่ยเปิด": avg_open_str,
+            "ราคาเฉลี่ยปิด": avg_close_str,
+            "จำนวนคงเหลือ": rem_qty_sum
+        })
+
+    if series_summary_rows:
+        df_series_summary = pd.DataFrame(series_summary_rows)
+        st.markdown(f'<div class="scrollable-table-container">{df_series_summary.to_html(escape=False, index=False)}</div>', unsafe_allow_html=True)
+    else:
+        st.info("ไม่มีข้อมูลสำหรับสรุปตามซีรีส์")
 else:
     st.info("ไม่มีสัญญาในตลาดนี้")
 

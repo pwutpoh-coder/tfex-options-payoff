@@ -2,6 +2,7 @@ import streamlit as st
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 import yfinance as yf
 import os
 from datetime import datetime, date, timezone, timedelta
@@ -376,6 +377,30 @@ def get_market_data(market_type):
         update_time = datetime.now(BANGKOK_TZ).strftime("%Y-%m-%d %H:%M:%S")
         return default_p, default_v, update_time
 
+@st.cache_data(ttl=60)
+def get_historical_series(market_type, period_str, interval_str):
+    ticker_str = "THB=X" if market_type == "TFEX USD/THB" else "^SET50.BK"
+    try:
+        ticker = yf.Ticker(ticker_str)
+        df_hist = ticker.history(period=period_str, interval=interval_str)
+        if df_hist is None or df_hist.empty:
+            return pd.DataFrame()
+        df_hist = df_hist.reset_index()
+        dt_col = "Datetime" if "Datetime" in df_hist.columns else ("Date" if "Date" in df_hist.columns else df_hist.columns[0])
+        df_hist = df_hist.rename(columns={dt_col: "Timestamp"})
+        if pd.api.types.is_datetime64_any_dtype(df_hist["Timestamp"]):
+            if df_hist["Timestamp"].dt.tz is not None:
+                df_hist["Timestamp"] = df_hist["Timestamp"].dt.tz_convert(BANGKOK_TZ).dt.tz_localize(None)
+        for col in ["Open", "High", "Low", "Close", "Volume"]:
+            if col not in df_hist.columns:
+                df_hist[col] = 0.0
+            else:
+                df_hist[col] = pd.to_numeric(df_hist[col], errors="coerce")
+        df_hist = df_hist.dropna(subset=["Close"]).reset_index(drop=True)
+        return df_hist
+    except:
+        return pd.DataFrame()
+
 # --- Black-Scholes Formula ---
 def bs_option_price(S, K, T, r, sigma, option_type):
     if T <= 0:
@@ -569,6 +594,144 @@ with st.sidebar.form(key=f"trade_form_{st.session_state['form_key']}"):
                 st.sidebar.success("บันทึกสำเร็จ!")
                 st.session_state["form_key"] += 1
                 st.rerun()
+
+# --- กราฟข้อมูลราคาย้อนหลัง (เลือกได้หลาย Timeframe) ---
+st.subheader(f"📉 กราฟข้อมูลราคาย้อนหลัง ({selected_market})")
+timeframe_map = {
+    "5 นาที (ย้อนหลัง 5 วัน)": ("5d", "5m"),
+    "15 นาที (ย้อนหลัง 5 วัน)": ("5d", "15m"),
+    "1 ชั่วโมง (ย้อนหลัง 1 เดือน)": ("1mo", "1h"),
+    "1 วัน (ย้อนหลัง 3 เดือน)": ("3mo", "1d"),
+    "1 วัน (ย้อนหลัง 6 เดือน)": ("6mo", "1d"),
+    "1 วัน (ย้อนหลัง 1 ปี)": ("1y", "1d"),
+    "1 สัปดาห์ (ย้อนหลัง 2 ปี)": ("2y", "1wk"),
+    "1 เดือน (ย้อนหลัง 5 ปี)": ("5y", "1mo"),
+}
+
+col_tf1, col_tf2, col_tf3, col_tf4 = st.columns([1.6, 1.1, 0.9, 0.9])
+with col_tf1:
+    sel_tf_label = st.selectbox("เลือก Timeframe", options=list(timeframe_map.keys()), index=4)
+with col_tf2:
+    chart_style = st.selectbox("รูปแบบกราฟ", options=["แท่งเทียน (Candlestick)", "เส้นราคาปิด (Line)"], index=0)
+with col_tf3:
+    show_sma20 = st.checkbox("SMA 20", value=True)
+with col_tf4:
+    show_sma50 = st.checkbox("SMA 50", value=False)
+
+tf_period, tf_interval = timeframe_map[sel_tf_label]
+hist_series_df = get_historical_series(selected_market, tf_period, tf_interval)
+
+if not hist_series_df.empty and len(hist_series_df) >= 2:
+    price_fmt = "%.4f" if selected_market == "TFEX USD/THB" else "%.2f"
+    first_close = float(hist_series_df["Close"].iloc[0])
+    last_close = float(hist_series_df["Close"].iloc[-1])
+    high_val = float(hist_series_df["High"].max())
+    low_val = float(hist_series_df["Low"].min())
+    pct_change = ((last_close - first_close) / first_close * 100.0) if first_close != 0 else 0.0
+
+    m_col1, m_col2, m_col3, m_col4 = st.columns(4)
+    m_col1.metric("ราคาล่าสุด", price_fmt % last_close, f"{pct_change:+.2f}%")
+    m_col2.metric("สูงสุดในช่วง", price_fmt % high_val)
+    m_col3.metric("ต่ำสุดในช่วง", price_fmt % low_val)
+    m_col4.metric("จำนวนแท่งข้อมูล", f"{len(hist_series_df):,}")
+
+    fig_hist = make_subplots(
+        rows=2, cols=1,
+        shared_xaxes=True,
+        vertical_spacing=0.04,
+        row_heights=[0.76, 0.24]
+    )
+
+    if chart_style == "แท่งเทียน (Candlestick)":
+        fig_hist.add_trace(
+            go.Candlestick(
+                x=hist_series_df["Timestamp"],
+                open=hist_series_df["Open"],
+                high=hist_series_df["High"],
+                low=hist_series_df["Low"],
+                close=hist_series_df["Close"],
+                name=selected_market,
+                increasing_line_color="#2b8a3e",
+                increasing_fillcolor="#40c057",
+                decreasing_line_color="#c92a2a",
+                decreasing_fillcolor="#fa5252"
+            ),
+            row=1, col=1
+        )
+    else:
+        fig_hist.add_trace(
+            go.Scatter(
+                x=hist_series_df["Timestamp"],
+                y=hist_series_df["Close"],
+                mode="lines",
+                name=f"{selected_market} Close",
+                line=dict(color="#1c7ed6", width=2.2)
+            ),
+            row=1, col=1
+        )
+
+    if show_sma20 and len(hist_series_df) >= 20:
+        sma20_series = hist_series_df["Close"].rolling(window=20).mean()
+        fig_hist.add_trace(
+            go.Scatter(
+                x=hist_series_df["Timestamp"],
+                y=sma20_series,
+                mode="lines",
+                name="SMA 20",
+                line=dict(color="#f59f00", width=1.6)
+            ),
+            row=1, col=1
+        )
+
+    if show_sma50 and len(hist_series_df) >= 50:
+        sma50_series = hist_series_df["Close"].rolling(window=50).mean()
+        fig_hist.add_trace(
+            go.Scatter(
+                x=hist_series_df["Timestamp"],
+                y=sma50_series,
+                mode="lines",
+                name="SMA 50",
+                line=dict(color="#7950f2", width=1.6, dash="dash")
+            ),
+            row=1, col=1
+        )
+
+    vol_colors = [
+        "#40c057" if c >= o else "#fa5252"
+        for c, o in zip(hist_series_df["Close"], hist_series_df["Open"])
+    ]
+    fig_hist.add_trace(
+        go.Bar(
+            x=hist_series_df["Timestamp"],
+            y=hist_series_df["Volume"].fillna(0),
+            name="Volume",
+            marker_color=vol_colors,
+            opacity=0.65
+        ),
+        row=2, col=1
+    )
+
+    fig_hist.update_layout(
+        title=dict(
+            text=f"ราคาย้อนหลัง {selected_market} — Timeframe: {sel_tf_label}",
+            y=0.97, x=0.0, xanchor="left", yanchor="top"
+        ),
+        xaxis_rangeslider_visible=False,
+        hovermode="x unified",
+        template="plotly_white",
+        height=490,
+        margin=dict(t=55, b=35, l=45, r=35),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+    )
+    fig_hist.update_yaxes(title_text="ราคา", row=1, col=1)
+    fig_hist.update_yaxes(title_text="Volume", row=2, col=1)
+    fig_hist.update_xaxes(title_text="วัน / เวลา", row=2, col=1)
+
+    st.plotly_chart(fig_hist, use_container_width=True)
+else:
+    st.info("ไม่สามารถโหลดข้อมูลราคาย้อนหลังสำหรับ Timeframe นี้ได้ในขณะนี้ โปรดลองเปลี่ยน Timeframe หรือกดรีเฟรชราคา")
+
+st.markdown("<br>", unsafe_allow_html=True)
 
 # --- ตารางจัดการข้อมูล ---
 st.subheader("📋 จัดการพอร์ตข้อมูลการเทรด")

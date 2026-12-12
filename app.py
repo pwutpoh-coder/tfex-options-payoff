@@ -477,7 +477,61 @@ st.subheader("📋 จัดการพอร์ตข้อมูลการ�
 active_df_to_use = trades_df.copy()
 
 if not trades_df.empty:
-    edited_df = st.data_editor(trades_df, num_rows="dynamic", use_container_width=True, key="editor")
+    # คำนวณสถานะการปิดของแต่ละบรรทัดที่เป็น Open เพื่อกำหนดสีไฮไลต์
+    close_rows_all = trades_df[trades_df["Status"] == "Close"]
+    open_close_status_map = {}
+
+    for idx, r in trades_df.iterrows():
+        if r["Status"] == "Open":
+            o_id = int(r["ID"])
+            o_ser = r["Series"]
+            o_type = r["Type"]
+            o_stk = float(r["Strike"])
+            o_qty = int(r["Contracts"])
+
+            # ค้นหารายการ Close ที่จับคู่กับ Open บรรทัดนี้ (เหมือน Logic ในตารางสรุป)
+            m_closes = close_rows_all[
+                (close_rows_all["RefID"] == o_id) |
+                ((close_rows_all["RefID"] == 0) &
+                 (close_rows_all["Series"] == o_ser) &
+                 (close_rows_all["Type"] == o_type) &
+                 (('Futures' in str(o_type)) | (close_rows_all["Strike"] == o_stk)))
+            ]
+            c_qty_sum = int(m_closes["Contracts"].sum()) if not m_closes.empty else 0
+
+            if c_qty_sum >= o_qty and o_qty > 0:
+                open_close_status_map[idx] = "FULL"     # ปิดครบทุกสัญญาแล้ว
+            elif 0 < c_qty_sum < o_qty:
+                open_close_status_map[idx] = "PARTIAL"  # ปิดไปบางส่วน ยังไม่ครบ
+            else:
+                open_close_status_map[idx] = "NONE"     # ยังไม่ถูกปิด
+        else:
+            open_close_status_map[idx] = "CLOSE_ROW"
+
+    def highlight_open_rows(row):
+        state = open_close_status_map.get(row.name, "NONE")
+        if state == "FULL":
+            # สีเทาอ่อนเมื่อปิดครบทุกสัญญาแล้ว
+            return ["background-color: #e9ecef; color: #6c757d;"] * len(row)
+        elif state == "PARTIAL":
+            # สีเหลืองอ่อนเมื่อปิดไปบางส่วน (ยังไม่ครบ)
+            return ["background-color: #fff3cd; color: #856404;"] * len(row)
+        return [""] * len(row)
+
+    # แสดงคำอธิบายสีไฮไลต์เหนือตาราง
+    st.markdown(
+        """
+        <div style="font-size: 13px; margin-bottom: 6px; display: flex; gap: 16px; flex-wrap: wrap;">
+            <span><b>คำอธิบายแถว Open:</b></span>
+            <span><span style="display:inline-block; width:14px; height:14px; background-color:#e9ecef; border:1px solid #ced4da; vertical-align:middle; margin-right:4px;"></span>ปิดครบทุกสัญญาแล้ว</span>
+            <span><span style="display:inline-block; width:14px; height:14px; background-color:#fff3cd; border:1px solid #ffeeba; vertical-align:middle; margin-right:4px;"></span>ปิดบางส่วน (ยังไม่ครบสัญญา)</span>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+    styled_trades_df = trades_df.style.apply(highlight_open_rows, axis=1)
+    edited_df = st.data_editor(styled_trades_df, num_rows="dynamic", use_container_width=True, key="editor")
     active_df_to_use = edited_df
     
     col_b1, col_b2 = st.columns(2)
@@ -1097,3 +1151,4 @@ g1.metric("Delta", f"{total_greeks['Delta']:,.2f}")
 g2.metric("Gamma", f"{total_greeks['Gamma']:,.4f}")
 g3.metric("Theta (Daily)", f"{total_greeks['Theta']:,.2f} ฿")
 g4.metric("Vega", f"{total_greeks['Vega']:,.2f}")
+```[cite: 1]

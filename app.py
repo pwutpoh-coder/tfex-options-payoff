@@ -113,6 +113,21 @@ st.markdown("""
     </style>
 """, unsafe_allow_html=True)
 
+def get_type_badge_html(type_str):
+    t_val = str(type_str).strip()
+    badge_class = "badge-long-fu"
+    if "Short Futures" in t_val:
+        badge_class = "badge-short-fu"
+    elif "Long Call" in t_val:
+        badge_class = "badge-long-call"
+    elif "Short Call" in t_val:
+        badge_class = "badge-short-call"
+    elif "Long Put" in t_val:
+        badge_class = "badge-long-put"
+    elif "Short Put" in t_val:
+        badge_class = "badge-short-put"
+    return f'<span class="{badge_class}">{t_val}</span>'
+
 # --- ฟังก์ชันจัดการไฟล์พอร์ตและระบบสำรองข้อมูล ---
 ARCHIVE_FILE = "trade_history_archive.csv"
 BACKUP_DIR = "backup_portfolios"
@@ -477,30 +492,32 @@ st.subheader("📋 จัดการพอร์ตข้อมูลการ�
 active_df_to_use = trades_df.copy()
 
 if not trades_df.empty:
-    # แสดงคำอธิบายสีไฮไลต์เหนือตาราง
+    # แสดงคำอธิบายสีไฮไลต์แถว Open และสี Badge ของประเภทการเทรด 6 ขา
     st.markdown(
         """
-        <div style="font-size: 13px; margin-bottom: 8px; display: flex; gap: 16px; flex-wrap: wrap;">
+        <div style="font-size: 13px; margin-bottom: 6px; display: flex; gap: 16px; flex-wrap: wrap; align-items: center;">
             <span><b>คำอธิบายแถว Open:</b></span>
             <span><span style="display:inline-block; width:14px; height:14px; background-color:#e9ecef; border:1px solid #adb5bd; vertical-align:middle; margin-right:4px;"></span>ปิดครบทุกสัญญาแล้ว</span>
             <span><span style="display:inline-block; width:14px; height:14px; background-color:#fff3cd; border:1px solid #ffc107; vertical-align:middle; margin-right:4px;"></span>ปิดบางส่วน (ยังไม่ครบสัญญา)</span>
+        </div>
+        <div style="font-size: 12px; margin-bottom: 10px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+            <span><b>สีประเภทการเทรด (6 ขา):</b></span>
+            <span class="badge-long-fu">Long Futures</span>
+            <span class="badge-short-fu">Short Futures</span>
+            <span class="badge-long-call">Long Call Option</span>
+            <span class="badge-short-call">Short Call Option</span>
+            <span class="badge-long-put">Long Put Option</span>
+            <span class="badge-short-put">Short Put Option</span>
         </div>
         """,
         unsafe_allow_html=True
     )
 
-    # สร้างตารางแสดงสีไฮไลต์สถานะการปิดของแต่ละบรรทัดที่เป็น Open อย่างชัดเจน
     close_rows_all = trades_df[trades_df["Status"] == "Close"].copy()
     close_rows_all["ID"] = pd.to_numeric(close_rows_all["ID"], errors='coerce').fillna(0).astype(int)
     close_rows_all["RefID"] = pd.to_numeric(close_rows_all["RefID"], errors='coerce').fillna(0).astype(int)
     close_rows_all["Strike"] = pd.to_numeric(close_rows_all["Strike"], errors='coerce').fillna(0.0)
     close_rows_all["Contracts"] = pd.to_numeric(close_rows_all["Contracts"], errors='coerce').fillna(0).astype(int)
-
-    # คำนวณว่ารายการ Close ไหนถูกจับคู่กับ Open บ้าง (กรณี RefID == 0)
-    open_rows_all = trades_df[trades_df["Status"] == "Open"].copy()
-    open_rows_all["ID"] = pd.to_numeric(open_rows_all["ID"], errors='coerce').fillna(0).astype(int)
-    open_rows_all["Strike"] = pd.to_numeric(open_rows_all["Strike"], errors='coerce').fillna(0.0)
-    open_rows_all["Contracts"] = pd.to_numeric(open_rows_all["Contracts"], errors='coerce').fillna(0).astype(int)
 
     html_rows = []
     cols_list = list(trades_df.columns)
@@ -518,10 +535,7 @@ if not trades_df.empty:
             o_stk = float(pd.to_numeric(r.get("Strike", 0.0), errors='coerce') or 0.0)
             o_qty = int(pd.to_numeric(r.get("Contracts", 0), errors='coerce') or 0)
 
-            # 1) ค้นหา Close ที่ระบุ RefID ตรงกับ Open ID นี้โดยตรง
             direct_closes = close_rows_all[close_rows_all["RefID"] == o_id]
-
-            # 2) ค้นหา Close ที่ RefID == 0 และมี Series, Type, Strike ตรงกัน (เฉพาะกรณีที่ไม่ได้ระบุ RefID ไปยัง Open อื่น)
             auto_closes = close_rows_all[
                 (close_rows_all["RefID"] == 0) &
                 (close_rows_all["Series"].astype(str).str.strip() == o_ser) &
@@ -529,7 +543,6 @@ if not trades_df.empty:
                 (('Futures' in o_type) | (np.isclose(close_rows_all["Strike"], o_stk, atol=1e-4)))
             ]
 
-            # รวมรายการปิดที่ไม่ซ้ำ ID
             combined_closes = pd.concat([direct_closes, auto_closes], ignore_index=True).drop_duplicates(subset=["ID"])
             c_qty_sum = int(combined_closes["Contracts"].sum()) if not combined_closes.empty else 0
 
@@ -545,7 +558,13 @@ if not trades_df.empty:
                 status_note = f"เปิดอยู่ (0/{o_qty})"
 
         tr_style = f'style="background-color:{row_bg}; color:{row_color};"' if row_bg else ""
-        cells_html = "".join([f"<td>{r.get(col, '')}</td>" for col in cols_list])
+        cells_html = ""
+        for col in cols_list:
+            val = r.get(col, "")
+            if col == "Type":
+                cells_html += f"<td>{get_type_badge_html(val)}</td>"
+            else:
+                cells_html += f"<td>{val}</td>"
         cells_html += f"<td><b>{status_note}</b></td>" if status_note else "<td>-</td>"
         html_rows.append(f"<tr {tr_style}>{cells_html}</tr>")
 
@@ -637,15 +656,8 @@ if not market_trades.empty:
         close_cnt = close_rows["Contracts"].sum() if not close_rows.empty else 0
         net_open_cnt = max(0, open_cnt - close_cnt)
         
-        badge_class = "badge-long-fu"
-        if "Short Futures" in t_item: badge_class = "badge-short-fu"
-        elif "Long Call" in t_item: badge_class = "badge-long-call"
-        elif "Short Call" in t_item: badge_class = "badge-short-call"
-        elif "Long Put" in t_item: badge_class = "badge-long-put"
-        elif "Short Put" in t_item: badge_class = "badge-short-put"
-        
         contract_summary_data.append({
-            "ประเภท": f'<span class="{badge_class}">{t_item}</span>',
+            "ประเภท": get_type_badge_html(t_item),
             "ทั้งหมด": int(total_cnt),
             "Open": int(open_cnt),
             "Close": int(close_cnt),
@@ -688,14 +700,7 @@ if not market_trades.empty:
         
         closed_qty = matching_closes["Contracts"].sum() if not matching_closes.empty else 0
         rem_qty = max(0, open_qty - closed_qty)
-        
-        badge_class = "badge-long-fu"
-        if "Short Futures" in p_type: badge_class = "badge-short-fu"
-        elif "Long Call" in p_type: badge_class = "badge-long-call"
-        elif "Short Call" in p_type: badge_class = "badge-short-call"
-        elif "Long Put" in p_type: badge_class = "badge-long-put"
-        elif "Short Put" in p_type: badge_class = "badge-short-put"
-        type_badge_html = f'<span class="{badge_class}">{p_type}</span>'
+        type_badge_html = get_type_badge_html(p_type)
         
         rem_pnl = 0.0
         if rem_qty > 0:
@@ -748,14 +753,7 @@ if not market_trades.empty:
         c_prem = float(c_row["Premium"])
         c_comm = float(c_row["Commission"]) * c_qty
         mult_c = c_qty * contract_multiplier
-        
-        badge_class = "badge-long-fu"
-        if "Short Futures" in p_type: badge_class = "badge-short-fu"
-        elif "Long Call" in p_type: badge_class = "badge-long-call"
-        elif "Short Call" in p_type: badge_class = "badge-short-call"
-        elif "Long Put" in p_type: badge_class = "badge-long-put"
-        elif "Short Put" in p_type: badge_class = "badge-short-put"
-        type_badge_html = f'<span class="{badge_class}">{p_type}</span>'
+        type_badge_html = get_type_badge_html(p_type)
         
         standalone_pnl = (c_prem * mult_c) - c_comm
         summary_list.append({

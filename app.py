@@ -59,6 +59,84 @@ st.markdown("""
         font-weight: bold;
     }
 
+    /* CSS ตาราง Streaming Option Chain (Call ซ้าย - Strike กลาง - Put ขวา) */
+    .streaming-chain-container {
+        width: 100%;
+        overflow-x: auto;
+        white-space: nowrap;
+        border: 1px solid #ced4da;
+        border-radius: 8px;
+        background-color: #ffffff;
+        box-shadow: 0 2px 4px rgba(0,0,0,0.04);
+    }
+    .streaming-chain-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12.5px;
+    }
+    .streaming-chain-table th, .streaming-chain-table td {
+        padding: 6px 8px;
+        border-bottom: 1px solid #e9ecef;
+        border-right: 1px solid #f1f3f5;
+        vertical-align: middle;
+    }
+    .sc-header-call {
+        background-color: #1f3864 !important;
+        color: #ffffff !important;
+        text-align: center !important;
+        font-size: 13px;
+        font-weight: 700;
+    }
+    .sc-header-stk {
+        background-color: #212529 !important;
+        color: #ffd43b !important;
+        text-align: center !important;
+        font-size: 13px;
+        font-weight: 800;
+    }
+    .sc-header-put {
+        background-color: #5f3dc4 !important;
+        color: #ffffff !important;
+        text-align: center !important;
+        font-size: 13px;
+        font-weight: 700;
+    }
+    .sc-sub-call {
+        background-color: #edf2ff !important;
+        color: #1f3864 !important;
+        text-align: right !important;
+        font-weight: 600;
+    }
+    .sc-sub-stk {
+        background-color: #f1f3f5 !important;
+        color: #212529 !important;
+        text-align: center !important;
+        font-weight: 700;
+    }
+    .sc-sub-put {
+        background-color: #f3f0ff !important;
+        color: #351c75 !important;
+        text-align: right !important;
+        font-weight: 600;
+    }
+    .sc-cell-num {
+        text-align: right !important;
+        font-variant-numeric: tabular-nums;
+    }
+    .sc-cell-stk {
+        background-color: #f8f9fa !important;
+        color: #0b7285 !important;
+        text-align: center !important;
+        font-weight: 800;
+        font-size: 13.5px;
+        border-left: 2px solid #adb5bd !important;
+        border-right: 2px solid #adb5bd !important;
+    }
+    .sc-atm-row td.sc-cell-stk {
+        background-color: #fff3bf !important;
+        color: #d9480f !important;
+    }
+
     /* CSS การ์ดไอคอนปรับเพิ่มขนาดตัวหนังสือให้ใหญ่ขึ้นตามคำขอ */
     .payoff-icon-card {
         background-color: #ffffff;
@@ -664,6 +742,166 @@ if not market_trades.empty:
             "คงเหลือ": int(net_open_cnt)
         })
     st.markdown(pd.DataFrame(contract_summary_data).to_html(escape=False, index=False), unsafe_allow_html=True)
+else:
+    st.info("ไม่มีสัญญาในตลาดนี้")
+
+st.markdown("<br>", unsafe_allow_html=True)
+
+# --- ตาราง Streaming Option Chain (ฝั่ง Call ซ้าย - STK ตรงกลาง - ฝั่ง Put ขวา) ---
+st.subheader("📺 กระดานสรุป Options แบบ Streaming (Call ซ้าย | STK กลาง | Put ขวา)")
+if not market_trades.empty:
+    opt_df = market_trades[market_trades["Type"].astype(str).str.contains("Call|Put", case=False, na=False)].copy()
+    if not opt_df.empty:
+        opt_df["Type_Clean"] = opt_df["Type"].astype(str).str.strip()
+        opt_df["Series_Clean"] = opt_df["Series"].astype(str).str.strip()
+        opt_df["Status_Clean"] = opt_df["Status"].astype(str).str.strip()
+        opt_df["Strike_Num"] = pd.to_numeric(opt_df["Strike"], errors='coerce').fillna(0.0)
+        opt_df["Premium_Num"] = pd.to_numeric(opt_df["Premium"], errors='coerce').fillna(0.0)
+        opt_df["Contracts_Num"] = pd.to_numeric(opt_df["Contracts"], errors='coerce').fillna(0).astype(int)
+        opt_df["ID_Num"] = pd.to_numeric(opt_df["ID"], errors='coerce').fillna(0).astype(int)
+        opt_df["RefID_Num"] = pd.to_numeric(opt_df["RefID"], errors='coerce').fillna(0).astype(int)
+
+        avail_series = ["ทั้งหมด (All Series)"] + sorted(opt_df["Series_Clean"].unique().tolist())
+        sel_stream_series = st.selectbox("เลือกซีรีส์สำหรับกระดาน Streaming", options=avail_series, index=0)
+        if sel_stream_series != "ทั้งหมด (All Series)":
+            opt_df = opt_df[opt_df["Series_Clean"] == sel_stream_series]
+
+        def calc_side_metrics(df_sub, target_types):
+            lines_open_qty = []
+            lines_open_avg = []
+            lines_close_qty = []
+            lines_close_avg = []
+            lines_rem_qty = []
+            lines_rem_avg = []
+
+            for t_name in target_types:
+                t_rows = df_sub[df_sub["Type_Clean"] == t_name]
+                if t_rows.empty:
+                    continue
+
+                open_r = t_rows[t_rows["Status_Clean"] == "Open"]
+                close_r = t_rows[t_rows["Status_Clean"] == "Close"]
+
+                o_qty = int(open_r["Contracts_Num"].sum())
+                c_qty = int(close_r["Contracts_Num"].sum())
+
+                o_avg = (open_r["Premium_Num"] * open_r["Contracts_Num"]).sum() / o_qty if o_qty > 0 else 0.0
+                c_avg = (close_r["Premium_Num"] * close_r["Contracts_Num"]).sum() / c_qty if c_qty > 0 else 0.0
+
+                # คำนวณจำนวนคงเหลือและราคาเฉลี่ยคงเหลือจากการหักคู่ที่ปิดไปแต่ละรายการ Open
+                rem_total_qty = 0
+                rem_weighted_sum = 0.0
+                for _, orow in open_r.iterrows():
+                    oid = int(orow["ID_Num"])
+                    o_item_qty = int(orow["Contracts_Num"])
+                    o_item_prem = float(orow["Premium_Num"])
+
+                    # หา Close ที่ผูกกับ Open ID นี้โดยตรง หรือผูกแบบอัตโนมัติ (RefID == 0)
+                    matched_c = close_r[
+                        (close_r["RefID_Num"] == oid) |
+                        ((close_r["RefID_Num"] == 0) & (close_r["Series_Clean"] == orow["Series_Clean"]))
+                    ]
+                    closed_for_this = int(matched_c["Contracts_Num"].sum()) if not matched_c.empty else 0
+                    item_rem = max(0, o_item_qty - closed_for_this)
+                    rem_total_qty += item_rem
+                    rem_weighted_sum += item_rem * o_item_prem
+
+                # ป้องกันกรณีปิดรวมเกินรายบรรทัด
+                if rem_total_qty > max(0, o_qty - c_qty):
+                    rem_total_qty = max(0, o_qty - c_qty)
+                    rem_weighted_sum = rem_total_qty * o_avg
+
+                r_avg = (rem_weighted_sum / rem_total_qty) if rem_total_qty > 0 else 0.0
+
+                short_tag = '<span class="badge-long-call">L</span>' if "Long Call" in t_name else (
+                            '<span class="badge-short-call">S</span>' if "Short Call" in t_name else (
+                            '<span class="badge-long-put">L</span>' if "Long Put" in t_name else '<span class="badge-short-put">S</span>'))
+
+                lines_open_qty.append(f"{short_tag} {o_qty:,}" if o_qty > 0 else f"{short_tag} 0")
+                lines_open_avg.append(f"{o_avg:,.2f}" if o_qty > 0 else "-")
+                lines_close_qty.append(f"{c_qty:,}" if c_qty > 0 else "0")
+                lines_close_avg.append(f"{c_avg:,.2f}" if c_qty > 0 else "-")
+                lines_rem_qty.append(f"<b>{rem_total_qty:,}</b>" if rem_total_qty > 0 else "0")
+                lines_rem_avg.append(f"<b>{r_avg:,.2f}</b>" if rem_total_qty > 0 else "-")
+
+            if not lines_open_qty:
+                return ["-", "-", "-", "-", "-", "-"]
+
+            return [
+                "<br>".join(lines_open_qty),
+                "<br>".join(lines_open_avg),
+                "<br>".join(lines_close_qty),
+                "<br>".join(lines_close_avg),
+                "<br>".join(lines_rem_qty),
+                "<br>".join(lines_rem_avg),
+            ]
+
+        all_strikes = sorted(opt_df["Strike_Num"].unique().tolist())
+        closest_atm_stk = min(all_strikes, key=lambda x: abs(x - spot_price)) if all_strikes else None
+
+        stream_rows_html = []
+        for stk_val in all_strikes:
+            stk_slice = opt_df[np.isclose(opt_df["Strike_Num"], stk_val, atol=1e-4)]
+            call_cells = calc_side_metrics(stk_slice, ["Long Call Option", "Short Call Option"])
+            put_cells = calc_side_metrics(stk_slice, ["Long Put Option", "Short Put Option"])
+
+            row_cls = 'class="sc-atm-row"' if (closest_atm_stk is not None and np.isclose(stk_val, closest_atm_stk, atol=1e-4)) else ""
+            tr_html = f"""
+            <tr {row_cls}>
+                <td class="sc-cell-num">{call_cells[0]}</td>
+                <td class="sc-cell-num">{call_cells[1]}</td>
+                <td class="sc-cell-num">{call_cells[2]}</td>
+                <td class="sc-cell-num">{call_cells[3]}</td>
+                <td class="sc-cell-num">{call_cells[4]}</td>
+                <td class="sc-cell-num">{call_cells[5]}</td>
+                <td class="sc-cell-stk">{stk_val:,.2f}</td>
+                <td class="sc-cell-num">{put_cells[0]}</td>
+                <td class="sc-cell-num">{put_cells[1]}</td>
+                <td class="sc-cell-num">{put_cells[2]}</td>
+                <td class="sc-cell-num">{put_cells[3]}</td>
+                <td class="sc-cell-num">{put_cells[4]}</td>
+                <td class="sc-cell-num">{put_cells[5]}</td>
+            </tr>
+            """
+            stream_rows_html.append(tr_html)
+
+        streaming_table_html = f"""
+        <div style="font-size: 12px; margin-bottom: 6px; color: #495057;">
+            <b>คำอธิบายสัญลักษณ์:</b> <span class="badge-long-call">L</span> = Long Call, <span class="badge-short-call">S</span> = Short Call | <span class="badge-long-put">L</span> = Long Put, <span class="badge-short-put">S</span> = Short Put | ไฮไลต์สีเหลืองตรงกลาง = Strike ใกล้ราคา Spot ปัจจุบัน ({spot_price:,.2f})
+        </div>
+        <div class="streaming-chain-container">
+            <table class="streaming-chain-table">
+                <thead>
+                    <tr>
+                        <th colspan="6" class="sc-header-call">ฝั่ง CALL (ซ้าย)</th>
+                        <th class="sc-header-stk">STRIKE</th>
+                        <th colspan="6" class="sc-header-put">ฝั่ง PUT (ขวา)</th>
+                    </tr>
+                    <tr>
+                        <th class="sc-sub-call">จำนวนเปิด</th>
+                        <th class="sc-sub-call">ราคาเฉลี่ยเปิด</th>
+                        <th class="sc-sub-call">จำนวนปิด</th>
+                        <th class="sc-sub-call">ราคาเฉลี่ยปิด</th>
+                        <th class="sc-sub-call">จำนวนคงเหลือ</th>
+                        <th class="sc-sub-call">ราคาเฉลี่ยคงเหลือ</th>
+                        <th class="sc-sub-stk">STK</th>
+                        <th class="sc-sub-put">จำนวนเปิด</th>
+                        <th class="sc-sub-put">ราคาเฉลี่ยเปิด</th>
+                        <th class="sc-sub-put">จำนวนปิด</th>
+                        <th class="sc-sub-put">ราคาเฉลี่ยปิด</th>
+                        <th class="sc-sub-put">จำนวนคงเหลือ</th>
+                        <th class="sc-sub-put">ราคาเฉลี่ยคงเหลือ</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {''.join(stream_rows_html)}
+                </tbody>
+            </table>
+        </div>
+        """
+        st.markdown(streaming_table_html, unsafe_allow_html=True)
+    else:
+        st.info("ยังไม่มีรายการ Options (Call / Put) ในตลาดนี้")
 else:
     st.info("ไม่มีสัญญาในตลาดนี้")
 

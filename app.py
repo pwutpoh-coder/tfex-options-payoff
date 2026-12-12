@@ -1151,4 +1151,3 @@ g1.metric("Delta", f"{total_greeks['Delta']:,.2f}")
 g2.metric("Gamma", f"{total_greeks['Gamma']:,.4f}")
 g3.metric("Theta (Daily)", f"{total_greeks['Theta']:,.2f} ฿")
 g4.metric("Vega", f"{total_greeks['Vega']:,.2f}")
-```[cite: 1]

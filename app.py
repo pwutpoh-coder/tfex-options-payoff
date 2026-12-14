@@ -533,10 +533,24 @@ current_spot, auto_volatility, last_update_time = get_market_data(selected_marke
 # --- ส่วนจัดการการรีเฟรชราคาอ้างอิง ---
 st.sidebar.markdown("---")
 st.sidebar.subheader("🔄 ระบบรีเฟรชราคาอ้างอิง")
+
+if "refresh_mode" not in st.session_state:
+    st.session_state["refresh_mode"] = "อัตโนมัติ (ทุก 5 นาที)"
+
+col_rf_btn1, col_rf_btn2 = st.sidebar.columns(2)
+with col_rf_btn1:
+    if st.button("⏹️ หยุดรีเฟรชอัตโนมัติ", use_container_width=True, key="btn_stop_auto_refresh"):
+        st.session_state["refresh_mode"] = "ไม่อัตโนมัติ (กดเอง)"
+        st.rerun()
+with col_rf_btn2:
+    if st.button("▶️ เปิดรีเฟรชอัตโนมัติ", use_container_width=True, key="btn_start_auto_refresh"):
+        st.session_state["refresh_mode"] = "อัตโนมัติ (ทุก 5 นาที)"
+        st.rerun()
+
 refresh_mode = st.sidebar.radio(
     "โหมดการรีเฟรชราคา",
     ["อัตโนมัติ (ทุก 5 นาที)", "ไม่อัตโนมัติ (กดเอง)"],
-    index=0
+    key="refresh_mode"
 )
 
 # ถ้าเลือกโหมดอัตโนมัติ ให้ทำการแทรก Script เพื่อสั่งรีเฟรชหน้า Streamlit ทุกๆ 300 วินาที (5 นาที)
@@ -553,6 +567,8 @@ if refresh_mode == "อัตโนมัติ (ทุก 5 นาที)":
         height=0,
         width=0
     )
+else:
+    st.sidebar.caption("⏸️ หยุดการรีเฟรชอัตโนมัติแล้ว (กดปุ่มรีเฟรชราคาเพื่ออัปเดตเอง)")
 
 col_head1, col_head2 = st.columns([1, 2])
 with col_head1:

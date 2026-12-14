@@ -808,6 +808,51 @@ if not trades_df.empty:
         unsafe_allow_html=True
     )
 
+    if "filter_types" not in st.session_state:
+        st.session_state["filter_types"] = []
+    if "filter_statuses" not in st.session_state:
+        st.session_state["filter_statuses"] = []
+    if "filter_open_states" not in st.session_state:
+        st.session_state["filter_open_states"] = []
+
+    all_type_options = [
+        "Long Futures", "Short Futures",
+        "Long Call Option", "Short Call Option",
+        "Long Put Option", "Short Put Option"
+    ]
+    all_status_options = ["Open", "Close"]
+    all_open_state_options = ["เปิดอยู่", "ปิดบางส่วน", "ปิดครบ"]
+
+    f_col1, f_col2, f_col3, f_col4 = st.columns([2.2, 1.3, 1.5, 0.8])
+    with f_col1:
+        selected_filter_types = st.multiselect(
+            "กรองประเภทการเทรด (เลือกได้หลายรายการ)",
+            options=all_type_options,
+            key="filter_types",
+            placeholder="ทั้งหมด (เลือกได้หลายสัญลักษณ์)"
+        )
+    with f_col2:
+        selected_filter_statuses = st.multiselect(
+            "กรองสเตตัส (Status)",
+            options=all_status_options,
+            key="filter_statuses",
+            placeholder="Open / Close"
+        )
+    with f_col3:
+        selected_filter_open_states = st.multiselect(
+            "กรองสถานะการปิด Open",
+            options=all_open_state_options,
+            key="filter_open_states",
+            placeholder="เปิดอยู่ / ปิดบางส่วน / ปิดครบ"
+        )
+    with f_col4:
+        st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+        if st.button("♻️ ล้างตัวกรอง", use_container_width=True):
+            st.session_state["filter_types"] = []
+            st.session_state["filter_statuses"] = []
+            st.session_state["filter_open_states"] = []
+            st.rerun()
+
     close_rows_all = trades_df[trades_df["Status"] == "Close"].copy()
     close_rows_all["ID"] = pd.to_numeric(close_rows_all["ID"], errors='coerce').fillna(0).astype(int)
     close_rows_all["RefID"] = pd.to_numeric(close_rows_all["RefID"], errors='coerce').fillna(0).astype(int)
@@ -816,12 +861,15 @@ if not trades_df.empty:
 
     html_rows = []
     cols_list = list(trades_df.columns)
+    shown_count = 0
 
     for idx, r in trades_df.iterrows():
         status_val = str(r.get("Status", "")).strip()
+        type_val = str(r.get("Type", "")).strip()
         row_bg = ""
         row_color = ""
         status_note = ""
+        open_state_category = ""
 
         if status_val == "Open":
             o_id = int(pd.to_numeric(r.get("ID", 0), errors='coerce') or 0)
@@ -845,13 +893,26 @@ if not trades_df.empty:
                 row_bg = "#e9ecef"
                 row_color = "#495057"
                 status_note = f"ปิดครบ ({c_qty_sum}/{o_qty})"
+                open_state_category = "ปิดครบ"
             elif 0 < c_qty_sum < o_qty:
                 row_bg = "#fff3cd"
                 row_color = "#664d03"
                 status_note = f"ปิดบางส่วน ({c_qty_sum}/{o_qty})"
+                open_state_category = "ปิดบางส่วน"
             else:
                 status_note = f"เปิดอยู่ (0/{o_qty})"
+                open_state_category = "เปิดอยู่"
 
+        # ตรวจสอบเงื่อนไขตัวกรองแบบเลือกหลายรายการ
+        if selected_filter_types and type_val not in selected_filter_types:
+            continue
+        if selected_filter_statuses and status_val not in selected_filter_statuses:
+            continue
+        if selected_filter_open_states:
+            if status_val != "Open" or open_state_category not in selected_filter_open_states:
+                continue
+
+        shown_count += 1
         tr_style = f' style="background-color:{row_bg}; color:{row_color};"' if row_bg else ""
         cells_html = ""
         for col in cols_list:
@@ -865,13 +926,18 @@ if not trades_df.empty:
         cells_html += f"<td><b>{status_note}</b></td>" if status_note else "<td>-</td>"
         html_rows.append(f"<tr{tr_style}>{cells_html}</tr>")
 
+    st.caption(f"แสดง {shown_count:,} จากทั้งหมด {len(trades_df):,} รายการ")
+
     headers_html = "".join([f"<th>{col}</th>" for col in cols_list]) + "<th>สถานะการปิด Open</th>"
-    highlight_table_html = (
-        '<div class="scrollable-table-container" style="margin-bottom: 12px;">'
-        f'<table><thead><tr>{headers_html}</tr></thead><tbody>{"".join(html_rows)}</tbody></table>'
-        '</div>'
-    )
-    st.markdown(highlight_table_html, unsafe_allow_html=True)
+    if html_rows:
+        highlight_table_html = (
+            '<div class="scrollable-table-container" style="margin-bottom: 12px;">'
+            f'<table><thead><tr>{headers_html}</tr></thead><tbody>{"".join(html_rows)}</tbody></table>'
+            '</div>'
+        )
+        st.markdown(highlight_table_html, unsafe_allow_html=True)
+    else:
+        st.info("ไม่พบรายการที่ตรงกับตัวกรองที่เลือก")
 
     with st.expander("✏️ แก้ไข / เพิ่มแถวในตาราง (Data Editor)", expanded=False):
         edited_df = st.data_editor(trades_df, num_rows="dynamic", use_container_width=True, key="editor")

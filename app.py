@@ -814,6 +814,8 @@ if not trades_df.empty:
         st.session_state["filter_statuses"] = []
     if "filter_open_states" not in st.session_state:
         st.session_state["filter_open_states"] = []
+    if "filter_strikes" not in st.session_state:
+        st.session_state["filter_strikes"] = []
 
     all_type_options = [
         "Long Futures", "Short Futures",
@@ -823,7 +825,21 @@ if not trades_df.empty:
     all_status_options = ["Open", "Close"]
     all_open_state_options = ["เปิดอยู่", "ปิดบางส่วน", "ปิดครบ"]
 
-    f_col1, f_col2, f_col3, f_col4 = st.columns([2.2, 1.3, 1.5, 0.8])
+    strike_num_series = pd.to_numeric(trades_df["Strike"], errors="coerce").dropna()
+    strike_label_map = {}
+    all_strike_options = []
+    for s_val in sorted(strike_num_series.unique().tolist()):
+        s_float = float(s_val)
+        label_str = f"{s_float:,.4f}" if selected_market == "TFEX USD/THB" else f"{s_float:,.2f}"
+        all_strike_options.append(label_str)
+        strike_label_map[label_str] = s_float
+
+    # กรองค่าใน session_state ให้ตรงกับ options ปัจจุบันเสมอเพื่อป้องกัน Streamlit แจ้งเตือน
+    valid_session_strikes = [s for s in st.session_state["filter_strikes"] if s in all_strike_options]
+    if valid_session_strikes != st.session_state["filter_strikes"]:
+        st.session_state["filter_strikes"] = valid_session_strikes
+
+    f_col1, f_col2, f_col3, f_col4, f_col5 = st.columns([2.0, 1.1, 1.4, 1.5, 0.8])
     with f_col1:
         selected_filter_types = st.multiselect(
             "กรองประเภทการเทรด (เลือกได้หลายรายการ)",
@@ -846,12 +862,22 @@ if not trades_df.empty:
             placeholder="เปิดอยู่ / ปิดบางส่วน / ปิดครบ"
         )
     with f_col4:
+        selected_filter_strikes = st.multiselect(
+            "กรอง Strike (เลือกได้หลายรายการ)",
+            options=all_strike_options,
+            key="filter_strikes",
+            placeholder="ทุก Strike"
+        )
+    with f_col5:
         st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
         if st.button("♻️ ล้างตัวกรอง", use_container_width=True):
             st.session_state["filter_types"] = []
             st.session_state["filter_statuses"] = []
             st.session_state["filter_open_states"] = []
+            st.session_state["filter_strikes"] = []
             st.rerun()
+
+    selected_strike_floats = [strike_label_map[lbl] for lbl in selected_filter_strikes if lbl in strike_label_map]
 
     close_rows_all = trades_df[trades_df["Status"] == "Close"].copy()
     close_rows_all["ID"] = pd.to_numeric(close_rows_all["ID"], errors='coerce').fillna(0).astype(int)
@@ -866,6 +892,7 @@ if not trades_df.empty:
     for idx, r in trades_df.iterrows():
         status_val = str(r.get("Status", "")).strip()
         type_val = str(r.get("Type", "")).strip()
+        row_strike_val = float(pd.to_numeric(r.get("Strike", np.nan), errors='coerce')) if pd.notna(pd.to_numeric(r.get("Strike", np.nan), errors='coerce')) else None
         row_bg = ""
         row_color = ""
         status_note = ""
@@ -910,6 +937,9 @@ if not trades_df.empty:
             continue
         if selected_filter_open_states:
             if status_val != "Open" or open_state_category not in selected_filter_open_states:
+                continue
+        if selected_strike_floats:
+            if row_strike_val is None or not any(np.isclose(row_strike_val, sf, atol=1e-4) for sf in selected_strike_floats):
                 continue
 
         shown_count += 1

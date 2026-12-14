@@ -31,10 +31,10 @@ st.markdown("""
     }
     .badge-long-fu { background-color: #e2f0d9; color: #385723; padding: 2px 6px; border-radius: 4px; font-weight: 600; font-size: 11px; display: inline-block; }
     .badge-short-fu { background-color: #fce4d6; color: #c65911; padding: 2px 6px; border-radius: 4px; font-weight: 600; font-size: 11px; display: inline-block; }
-    .badge-long-call { background-color: #d9e1f2; color: #1f3864; padding: 2px 6px; border-radius: 4px; font-weight: 600; font-size: 11px; display: inline-block; }
-    .badge-short-call { background-color: #f2d9d9; color: #c00000; padding: 2px 6px; border-radius: 4px; font-weight: 600; font-size: 11px; display: inline-block; }
-    .badge-long-put { background-color: #fff2cc; color: #7f6000; padding: 2px 6px; border-radius: 4px; font-weight: 600; font-size: 11px; display: inline-block; }
-    .badge-short-put { background-color: #e1d5e7; color: #351c75; padding: 2px 6px; border-radius: 4px; font-weight: 600; font-size: 11px; display: inline-block; }
+    .badge-long-call { background-color: #d9e1f2; color: #1f3864; padding: 1px 5px; border-radius: 4px; font-weight: 700; font-size: 10.5px; display: inline-block; }
+    .badge-short-call { background-color: #f2d9d9; color: #c00000; padding: 1px 5px; border-radius: 4px; font-weight: 700; font-size: 10.5px; display: inline-block; }
+    .badge-long-put { background-color: #fff2cc; color: #7f6000; padding: 1px 5px; border-radius: 4px; font-weight: 700; font-size: 10.5px; display: inline-block; }
+    .badge-short-put { background-color: #e1d5e7; color: #351c75; padding: 1px 5px; border-radius: 4px; font-weight: 700; font-size: 10.5px; display: inline-block; }
     
     .scrollable-table-container {
         width: 100%;
@@ -60,27 +60,29 @@ st.markdown("""
         font-weight: bold;
     }
 
-    /* CSS ตาราง Streaming Option Chain (Call ซ้าย - Strike กลาง - Put ขวา) */
+    /* CSS ตาราง Streaming Option Chain (Call ซ้าย - Strike กลาง - Put ขวา) แบบพอดีจอไม่ต้องเลื่อนซ้ายขวา */
     .streaming-chain-container {
         width: 100%;
-        overflow-x: auto;
-        white-space: nowrap;
         border: 1px solid #ced4da;
         border-radius: 8px;
         background-color: #ffffff;
         box-shadow: 0 2px 4px rgba(0,0,0,0.04);
         margin-top: 6px;
+        overflow: hidden;
     }
     .streaming-chain-table {
         width: 100%;
+        table-layout: fixed;
         border-collapse: collapse;
-        font-size: 12.5px;
+        font-size: 12px;
     }
     .streaming-chain-table th, .streaming-chain-table td {
-        padding: 6px 8px;
+        padding: 5px 4px;
         border-bottom: 1px solid #e9ecef;
         border-right: 1px solid #f1f3f5;
         vertical-align: middle;
+        word-wrap: break-word;
+        overflow-wrap: break-word;
     }
     .sc-header-call {
         background-color: #1f3864;
@@ -88,6 +90,7 @@ st.markdown("""
         text-align: center;
         font-size: 13px;
         font-weight: 700;
+        padding: 7px 4px !important;
     }
     .sc-header-stk {
         background-color: #212529;
@@ -95,6 +98,8 @@ st.markdown("""
         text-align: center;
         font-size: 13px;
         font-weight: 800;
+        padding: 7px 4px !important;
+        width: 8.5%;
     }
     .sc-header-put {
         background-color: #5f3dc4;
@@ -102,36 +107,47 @@ st.markdown("""
         text-align: center;
         font-size: 13px;
         font-weight: 700;
+        padding: 7px 4px !important;
     }
     .sc-sub-call {
         background-color: #edf2ff;
         color: #1f3864;
         text-align: right;
         font-weight: 600;
+        font-size: 11px;
+        line-height: 1.25;
+        width: 7.625%;
     }
     .sc-sub-stk {
         background-color: #f1f3f5;
         color: #212529;
         text-align: center;
         font-weight: 700;
+        font-size: 11.5px;
+        width: 8.5%;
     }
     .sc-sub-put {
         background-color: #f3f0ff;
         color: #351c75;
         text-align: right;
         font-weight: 600;
+        font-size: 11px;
+        line-height: 1.25;
+        width: 7.625%;
     }
     .sc-cell-num {
         text-align: right;
         font-variant-numeric: tabular-nums;
         color: #212529;
+        font-size: 12px;
+        line-height: 1.35;
     }
     .sc-cell-stk {
         background-color: #f8f9fa;
         color: #0b7285;
         text-align: center;
         font-weight: 800;
-        font-size: 13.5px;
+        font-size: 12.5px;
         border-left: 2px solid #adb5bd;
         border-right: 2px solid #adb5bd;
     }
@@ -141,6 +157,23 @@ st.markdown("""
     .sc-atm-row td.sc-cell-stk {
         background-color: #fff3bf;
         color: #d9480f;
+    }
+
+    @media (max-width: 1100px) {
+        .streaming-chain-table th, .streaming-chain-table td {
+            padding: 4px 2px;
+            font-size: 10.5px;
+        }
+        .sc-sub-call, .sc-sub-put, .sc-sub-stk {
+            font-size: 9.5px;
+        }
+        .sc-cell-stk {
+            font-size: 11px;
+        }
+        .badge-long-call, .badge-short-call, .badge-long-put, .badge-short-put {
+            padding: 0px 3px;
+            font-size: 9px;
+        }
     }
 
     /* CSS การ์ดไอคอนปรับเพิ่มขนาดตัวหนังสือให้ใหญ่ขึ้นตามคำขอ */
@@ -1056,19 +1089,19 @@ if not market_trades.empty:
             '<th colspan="6" class="sc-header-put">ฝั่ง PUT (ขวา)</th>'
             "</tr>"
             "<tr>"
-            '<th class="sc-sub-call">จำนวนเปิด</th>'
-            '<th class="sc-sub-call">ราคาเฉลี่ยเปิด</th>'
-            '<th class="sc-sub-call">จำนวนปิด</th>'
-            '<th class="sc-sub-call">ราคาเฉลี่ยปิด</th>'
-            '<th class="sc-sub-call">จำนวนคงเหลือ</th>'
-            '<th class="sc-sub-call">ราคาเฉลี่ยคงเหลือ</th>'
+            '<th class="sc-sub-call">จำนวน<br>เปิด</th>'
+            '<th class="sc-sub-call">ราคาเฉลี่ย<br>เปิด</th>'
+            '<th class="sc-sub-call">จำนวน<br>ปิด</th>'
+            '<th class="sc-sub-call">ราคาเฉลี่ย<br>ปิด</th>'
+            '<th class="sc-sub-call">จำนวน<br>คงเหลือ</th>'
+            '<th class="sc-sub-call">ราคาเฉลี่ย<br>คงเหลือ</th>'
             '<th class="sc-sub-stk">STK</th>'
-            '<th class="sc-sub-put">จำนวนเปิด</th>'
-            '<th class="sc-sub-put">ราคาเฉลี่ยเปิด</th>'
-            '<th class="sc-sub-put">จำนวนปิด</th>'
-            '<th class="sc-sub-put">ราคาเฉลี่ยปิด</th>'
-            '<th class="sc-sub-put">จำนวนคงเหลือ</th>'
-            '<th class="sc-sub-put">ราคาเฉลี่ยคงเหลือ</th>'
+            '<th class="sc-sub-put">จำนวน<br>เปิด</th>'
+            '<th class="sc-sub-put">ราคาเฉลี่ย<br>เปิด</th>'
+            '<th class="sc-sub-put">จำนวน<br>ปิด</th>'
+            '<th class="sc-sub-put">ราคาเฉลี่ย<br>ปิด</th>'
+            '<th class="sc-sub-put">จำนวน<br>คงเหลือ</th>'
+            '<th class="sc-sub-put">ราคาเฉลี่ย<br>คงเหลือ</th>'
             "</tr>"
             "</thead>"
         )

@@ -35,6 +35,10 @@ st.markdown("""
     .badge-short-call { background-color: #f2d9d9; color: #c00000; padding: 1px 5px; border-radius: 4px; font-weight: 700; font-size: 10.5px; display: inline-block; }
     .badge-long-put { background-color: #fff2cc; color: #7f6000; padding: 1px 5px; border-radius: 4px; font-weight: 700; font-size: 10.5px; display: inline-block; }
     .badge-short-put { background-color: #e1d5e7; color: #351c75; padding: 1px 5px; border-radius: 4px; font-weight: 700; font-size: 10.5px; display: inline-block; }
+
+    /* สี Badge สำหรับคอลัมน์ Status */
+    .badge-status-open { background-color: #d3f9d8; color: #1b5e20; border: 1px solid #8ce99a; padding: 2px 8px; border-radius: 999px; font-weight: 700; font-size: 11px; display: inline-block; }
+    .badge-status-close { background-color: #e7f5ff; color: #1864ab; border: 1px solid #a5d8ff; padding: 2px 8px; border-radius: 999px; font-weight: 700; font-size: 11px; display: inline-block; }
     
     .scrollable-table-container {
         width: 100%;
@@ -244,6 +248,14 @@ def get_type_badge_html(type_str):
     elif "Short Put" in t_val:
         badge_class = "badge-short-put"
     return f'<span class="{badge_class}">{t_val}</span>'
+
+def get_status_badge_html(status_str):
+    s_val = str(status_str).strip()
+    if s_val.lower() == "open":
+        return f'<span class="badge-status-open">● {s_val}</span>'
+    elif s_val.lower() == "close":
+        return f'<span class="badge-status-close">■ {s_val}</span>'
+    return f'<span>{s_val}</span>'
 
 # --- ฟังก์ชันจัดการไฟล์พอร์ตและระบบสำรองข้อมูล ---
 ARCHIVE_FILE = "trade_history_archive.csv"
@@ -771,10 +783,14 @@ st.subheader("📋 จัดการพอร์ตข้อมูลการ�
 active_df_to_use = trades_df.copy()
 
 if not trades_df.empty:
-    # แสดงคำอธิบายสีไฮไลต์แถว Open และสี Badge ของประเภทการเทรด 6 ขา
+    # แสดงคำอธิบายสี Status, สีไฮไลต์แถว Open และสี Badge ของประเภทการเทรด 6 ขา
     st.markdown(
         """
-        <div style="font-size: 13px; margin-bottom: 6px; display: flex; gap: 16px; flex-wrap: wrap; align-items: center;">
+        <div style="font-size: 13px; margin-bottom: 6px; display: flex; gap: 14px; flex-wrap: wrap; align-items: center;">
+            <span><b>สเตตัส (Status):</b></span>
+            <span class="badge-status-open">● Open</span>
+            <span class="badge-status-close">■ Close</span>
+            <span>|</span>
             <span><b>คำอธิบายแถว Open:</b></span>
             <span><span style="display:inline-block; width:14px; height:14px; background-color:#e9ecef; border:1px solid #adb5bd; vertical-align:middle; margin-right:4px;"></span>ปิดครบทุกสัญญาแล้ว</span>
             <span><span style="display:inline-block; width:14px; height:14px; background-color:#fff3cd; border:1px solid #ffc107; vertical-align:middle; margin-right:4px;"></span>ปิดบางส่วน (ยังไม่ครบสัญญา)</span>
@@ -842,6 +858,8 @@ if not trades_df.empty:
             val = r.get(col, "")
             if col == "Type":
                 cells_html += f"<td>{get_type_badge_html(val)}</td>"
+            elif col == "Status":
+                cells_html += f"<td>{get_status_badge_html(val)}</td>"
             else:
                 cells_html += f"<td>{val}</td>"
         cells_html += f"<td><b>{status_note}</b></td>" if status_note else "<td>-</td>"

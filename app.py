@@ -809,8 +809,8 @@ with st.sidebar.form(key=f"trade_form_{st.session_state['form_key']}"):
                 st.session_state["form_key"] += 1
                 st.rerun()
 
-# --- กราฟข้อมูลราคาย้อนหลัง (เลือกได้หลาย Timeframe + ปรับระยะห่างห่าง/ชิด + สัญญาณซื้อ-ขาย EMA / MACD / RSI แบบลด Noise) ---
-st.subheader(f"📉 กราฟข้อมูลราคาย้อนหลัง ({selected_market})")
+# --- กราฟข้อมูลราคาย้อนหลัง / เรียลไทม์ (ขยายอัตโนมัติ + บาร์เลื่อน + สัญญาณซื้อ-ขาย EMA / MACD / RSI) ---
+st.subheader(f"📉 กราฟข้อมูลราคาย้อนหลัง / เรียลไทม์ ({selected_market})")
 timeframe_map = {
     "5 นาที (ย้อนหลัง 5 วัน)": ("5d", "5m"),
     "15 นาที (ย้อนหลัง 5 วัน)": ("5d", "15m"),
@@ -830,9 +830,9 @@ spacing_options = [
 if "chart_spacing_mode" not in st.session_state:
     st.session_state["chart_spacing_mode"] = "ห่างกัน (สบายตา / ไม่ถีบกัน)"
 
-col_tf1, col_tf2, col_tf3, col_tf4, col_tf5 = st.columns([1.5, 1.05, 1.2, 0.75, 0.75])
+col_tf1, col_tf2, col_tf3, col_tf4, col_tf5 = st.columns([1.45, 1.0, 1.15, 0.75, 0.75])
 with col_tf1:
-    sel_tf_label = st.selectbox("เลือก Timeframe", options=list(timeframe_map.keys()), index=4)
+    sel_tf_label = st.selectbox("เลือก Timeframe", options=list(timeframe_map.keys()), index=0)
 with col_tf2:
     chart_style = st.selectbox("รูปแบบกราฟ", options=["แท่งเทียน (Candlestick)", "เส้นราคาปิด (Line)"], index=0)
 with col_tf3:
@@ -847,13 +847,33 @@ with col_tf5:
     st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
     show_sma20 = st.checkbox("SMA 20", value=True)
 
-show_sma50 = st.checkbox("แสดงเส้น SMA 50 บนกราฟราคา", value=False)
+tf_period, tf_interval = timeframe_map[sel_tf_label]
+is_intraday_5m = (tf_interval == "5m")
+
+# ตัวช่วยปรับหน้าต่างการมองเห็นและบาร์เลื่อน เพื่อแก้ปัญหาข้อมูล 5 นาทีซ้อนกัน
+vis_col1, vis_col2, vis_col3, vis_col4 = st.columns([1.15, 1.1, 1.0, 0.9])
+with vis_col1:
+    default_window_opt = "ล่าสุด 80 แท่ง (ขยายชัด)" if is_intraday_5m else "ทั้งหมด (All)"
+    window_opts = ["ล่าสุด 80 แท่ง (ขยายชัด)", "ล่าสุด 150 แท่ง", "ล่าสุด 300 แท่ง", "ทั้งหมด (All)"]
+    sel_window_opt = st.selectbox(
+        "ช่วงแท่งเทียนที่เปิดดูเริ่มต้น",
+        options=window_opts,
+        index=window_opts.index(default_window_opt)
+    )
+with vis_col2:
+    auto_expand_x = st.checkbox("ขยายความกว้างอัตโนมัติ + เลื่อนแนวนอน", value=is_intraday_5m)
+with vis_col3:
+    show_range_slider = st.checkbox("แสดงบาร์เลื่อนช่วงเวลาด้านล่าง", value=True)
+with vis_col4:
+    show_sma50 = st.checkbox("แสดง SMA 50", value=False)
+
+default_cooldown = 8 if is_intraday_5m else 4
 
 with st.expander("🎯 ตั้งค่าสัญญาณซื้อ-ขาย (EMA + MACD + RSI โหมดลด Noise เน้นความแม่นยำ)", expanded=True):
     s_c1, s_c2, s_c3, s_c4 = st.columns(4)
     with s_c1:
         show_trade_signals = st.checkbox("แสดงจุด BUY / SELL บนกราฟ", value=True)
-        min_cooldown_bars = st.number_input("เว้นระยะห่างขั้นต่ำ (แท่งเทียน)", min_value=1, max_value=30, value=4, step=1)
+        min_cooldown_bars = st.number_input("เว้นระยะห่างขั้นต่ำ (แท่งเทียน)", min_value=1, max_value=50, value=default_cooldown, step=1)
     with s_c2:
         ema_fast_len = st.number_input("EMA เร็ว (Fast)", min_value=5, max_value=50, value=20, step=1)
         ema_slow_len = st.number_input("EMA ช้า (Slow)", min_value=10, max_value=120, value=50, step=1)
@@ -864,11 +884,10 @@ with st.expander("🎯 ตั้งค่าสัญญาณซื้อ-ข�
         show_sub_ind = st.checkbox("แสดงแผง MACD & RSI ด้านล่าง", value=True)
         confirm_bar_close = st.checkbox("ยืนยันแท่งเทียนปิดตามทิศทาง", value=False)
 
-tf_period, tf_interval = timeframe_map[sel_tf_label]
 hist_series_df = get_historical_series(selected_market, tf_period, tf_interval)
 
 if not hist_series_df.empty and len(hist_series_df) >= 2:
-    sig_df = compute_low_noise_signals(
+    full_sig_df = compute_low_noise_signals(
         hist_series_df,
         ema_fast=int(ema_fast_len),
         ema_slow=int(ema_slow_len),
@@ -881,6 +900,16 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
         require_close_confirm=bool(confirm_bar_close)
     )
 
+    # เลือกช่วงแท่งเทียนที่แสดงเริ่มต้น (ยังคงเก็บค่าสถิติรวมและตัดช่วงเพื่อขยายแกนราคา/แท่งเทียนให้ดูง่าย)
+    if sel_window_opt == "ล่าสุด 80 แท่ง (ขยายชัด)" and len(full_sig_df) > 80:
+        sig_df = full_sig_df.tail(80).reset_index(drop=True)
+    elif sel_window_opt == "ล่าสุด 150 แท่ง" and len(full_sig_df) > 150:
+        sig_df = full_sig_df.tail(150).reset_index(drop=True)
+    elif sel_window_opt == "ล่าสุด 300 แท่ง" and len(full_sig_df) > 300:
+        sig_df = full_sig_df.tail(300).reset_index(drop=True)
+    else:
+        sig_df = full_sig_df.reset_index(drop=True)
+
     price_fmt = "%.4f" if selected_market == "TFEX USD/THB" else "%.2f"
     first_close = float(sig_df["Close"].iloc[0])
     last_close = float(sig_df["Close"].iloc[-1])
@@ -891,9 +920,9 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
     # แถบ Metric ด้านบนกราฟ จัดระยะห่างชัดเจน ไม่ทับกัน
     m_col1, m_col2, m_col3, m_col4 = st.columns(4, gap="small")
     m_col1.metric("ราคาล่าสุด", price_fmt % last_close, f"{pct_change:+.2f}%")
-    m_col2.metric("สูงสุดในช่วง", price_fmt % high_val)
-    m_col3.metric("ต่ำสุดในช่วง", price_fmt % low_val)
-    m_col4.metric("จำนวนแท่งข้อมูล", f"{len(sig_df):,}")
+    m_col2.metric("สูงสุดในช่วงที่ดู", price_fmt % high_val)
+    m_col3.metric("ต่ำสุดในช่วงที่ดู", price_fmt % low_val)
+    m_col4.metric("แท่งที่แสดง / ทั้งหมด", f"{len(sig_df):,} / {len(full_sig_df):,}")
 
     st.markdown("<div style='height: 6px;'></div>", unsafe_allow_html=True)
 
@@ -945,32 +974,36 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
         v_spacing = 0.085 if show_sub_ind else 0.10
         row_heights_4 = [0.46, 0.14, 0.20, 0.20]
         row_heights_2 = [0.74, 0.26]
-        chart_h = 900 if show_sub_ind else 600
-        sig_offset_mult = 0.055
+        chart_h = 920 if show_sub_ind else 620
+        sig_offset_mult = 0.065 if is_intraday_5m else 0.055
         marker_sz = 16
         sig_font_sz = 11
-        top_margin = 95
-        legend_y = 1.06
+        top_margin = 100
+        legend_y = 1.065
     elif sel_spacing_mode == "ชิดกัน (กระชับ)":
         v_spacing = 0.022 if show_sub_ind else 0.025
         row_heights_4 = [0.53, 0.13, 0.17, 0.17]
         row_heights_2 = [0.79, 0.21]
         chart_h = 680 if show_sub_ind else 450
-        sig_offset_mult = 0.024
+        sig_offset_mult = 0.032 if is_intraday_5m else 0.024
         marker_sz = 14
         sig_font_sz = 10
-        top_margin = 75
-        legend_y = 1.03
+        top_margin = 80
+        legend_y = 1.035
     else:  # มาตรฐาน
         v_spacing = 0.048 if show_sub_ind else 0.055
         row_heights_4 = [0.50, 0.14, 0.18, 0.18]
         row_heights_2 = [0.76, 0.24]
         chart_h = 780 if show_sub_ind else 520
-        sig_offset_mult = 0.038
+        sig_offset_mult = 0.048 if is_intraday_5m else 0.038
         marker_sz = 15
         sig_font_sz = 10.5
-        top_margin = 85
-        legend_y = 1.045
+        top_margin = 90
+        legend_y = 1.05
+
+    # คำนวณความกว้างกราฟอัตโนมัติให้แท่งเทียน 5 นาทีไม่ซ้อนกัน และเลื่อนซ้าย-ขวาได้
+    px_per_bar = 22 if is_intraday_5m else 13
+    computed_chart_w = max(1100, min(4200, int(len(sig_df) * px_per_bar))) if auto_expand_x else None
 
     if show_sub_ind:
         fig_hist = make_subplots(
@@ -989,10 +1022,13 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
             subplot_titles=("ราคา & สัญญาณซื้อ-ขาย", "Volume")
         )
 
+    # ใช้ index ข้อความเวลาเพื่อให้แท่ง 5 นาทีเรียงต่อกันเป็นระเบียบ ไม่มีช่องว่างกลางคืน/วันหยุดมาบีบแท่งเทียนซ้อนกัน
+    x_labels = sig_df["Timestamp"].dt.strftime("%d/%m %H:%M") if is_intraday_5m else sig_df["Timestamp"].dt.strftime("%Y-%m-%d")
+
     if chart_style == "แท่งเทียน (Candlestick)":
         fig_hist.add_trace(
             go.Candlestick(
-                x=sig_df["Timestamp"],
+                x=x_labels,
                 open=sig_df["Open"],
                 high=sig_df["High"],
                 low=sig_df["Low"],
@@ -1008,7 +1044,7 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
     else:
         fig_hist.add_trace(
             go.Scatter(
-                x=sig_df["Timestamp"],
+                x=x_labels,
                 y=sig_df["Close"],
                 mode="lines",
                 name=f"{selected_market} Close",
@@ -1021,7 +1057,7 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
         sma20_series = sig_df["Close"].rolling(window=20).mean()
         fig_hist.add_trace(
             go.Scatter(
-                x=sig_df["Timestamp"],
+                x=x_labels,
                 y=sma20_series,
                 mode="lines",
                 name="SMA 20",
@@ -1034,7 +1070,7 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
         sma50_series = sig_df["Close"].rolling(window=50).mean()
         fig_hist.add_trace(
             go.Scatter(
-                x=sig_df["Timestamp"],
+                x=x_labels,
                 y=sma50_series,
                 mode="lines",
                 name="SMA 50",
@@ -1045,7 +1081,7 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
 
     fig_hist.add_trace(
         go.Scatter(
-            x=sig_df["Timestamp"],
+            x=x_labels,
             y=sig_df["EMA_Fast"],
             mode="lines",
             name=f"EMA {int(ema_fast_len)}",
@@ -1055,7 +1091,7 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
     )
     fig_hist.add_trace(
         go.Scatter(
-            x=sig_df["Timestamp"],
+            x=x_labels,
             y=sig_df["EMA_Trend"],
             mode="lines",
             name=f"EMA Trend {int(ema_trend_len)}",
@@ -1065,15 +1101,15 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
     )
 
     # สัญลักษณ์ BUY และ SELL บนกราฟให้มองเห็นชัดเจน และปรับระยะเยื้องตามโหมดห่าง/ชิด
+    price_span = max(high_val - low_val, last_close * 0.005)
     if show_trade_signals:
-        price_span = max(high_val - low_val, last_close * 0.005)
         buy_y = np.minimum(sig_df.loc[buy_rows.index, "Low"], sig_df.loc[buy_rows.index, "Close"]) - (price_span * sig_offset_mult) if not buy_rows.empty else []
         sell_y = np.maximum(sig_df.loc[sell_rows.index, "High"], sig_df.loc[sell_rows.index, "Close"]) + (price_span * sig_offset_mult) if not sell_rows.empty else []
 
         if not buy_rows.empty:
             fig_hist.add_trace(
                 go.Scatter(
-                    x=buy_rows["Timestamp"],
+                    x=x_labels.loc[buy_rows.index],
                     y=buy_y,
                     mode="markers+text",
                     name="▲ BUY (สัญญาณซื้อ)",
@@ -1090,7 +1126,7 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
         if not sell_rows.empty:
             fig_hist.add_trace(
                 go.Scatter(
-                    x=sell_rows["Timestamp"],
+                    x=x_labels.loc[sell_rows.index],
                     y=sell_y,
                     mode="markers+text",
                     name="▼ SELL (สัญญาณขาย)",
@@ -1110,7 +1146,7 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
     ]
     fig_hist.add_trace(
         go.Bar(
-            x=sig_df["Timestamp"],
+            x=x_labels,
             y=sig_df["Volume"].fillna(0),
             name="Volume",
             marker_color=vol_colors,
@@ -1123,7 +1159,7 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
         hist_colors = ["#2b8a3e" if v >= 0 else "#c92a2a" for v in sig_df["MACD_Hist"].fillna(0)]
         fig_hist.add_trace(
             go.Bar(
-                x=sig_df["Timestamp"],
+                x=x_labels,
                 y=sig_df["MACD_Hist"],
                 name="MACD Hist",
                 marker_color=hist_colors,
@@ -1133,7 +1169,7 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
         )
         fig_hist.add_trace(
             go.Scatter(
-                x=sig_df["Timestamp"],
+                x=x_labels,
                 y=sig_df["MACD"],
                 mode="lines",
                 name="MACD",
@@ -1143,7 +1179,7 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
         )
         fig_hist.add_trace(
             go.Scatter(
-                x=sig_df["Timestamp"],
+                x=x_labels,
                 y=sig_df["MACD_Signal"],
                 mode="lines",
                 name="Signal",
@@ -1154,7 +1190,7 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
 
         fig_hist.add_trace(
             go.Scatter(
-                x=sig_df["Timestamp"],
+                x=x_labels,
                 y=sig_df["RSI"],
                 mode="lines",
                 name="RSI",
@@ -1166,17 +1202,24 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
         fig_hist.add_hline(y=50, line_dash="dash", line_color="#868e96", line_width=1, row=4, col=1)
         fig_hist.add_hline(y=30, line_dash="dot", line_color="#2b8a3e", line_width=1, row=4, col=1)
 
-    fig_hist.update_layout(
+    # ปรับขอบเขตแกนราคา (y-axis) ขยายอัตโนมัติให้เผื่อที่ว่างด้านบน/ล่างสำหรับป้าย ▲ BUY และ ▼ SELL
+    y_pad = price_span * (sig_offset_mult + 0.08)
+    y_min_auto = low_val - y_pad
+    y_max_auto = high_val + y_pad
+
+    layout_kwargs = dict(
         title=dict(
             text=f"ราคาย้อนหลัง {selected_market} • {sel_tf_label} (▲ BUY: {len(buy_rows)} | ▼ SELL: {len(sell_rows)})",
             y=0.99, x=0.0, xanchor="left", yanchor="top",
             font=dict(size=15)
         ),
-        xaxis_rangeslider_visible=False,
+        xaxis_rangeslider_visible=bool(show_range_slider),
+        xaxis_rangeslider_thickness=0.05 if show_range_slider else 0.0,
+        dragmode="pan",
         hovermode="x unified",
         template="plotly_white",
         height=chart_h,
-        margin=dict(t=top_margin, b=40, l=50, r=35),
+        margin=dict(t=top_margin, b=45, l=55, r=40),
         legend=dict(
             orientation="h",
             yanchor="bottom",
@@ -1189,17 +1232,27 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
             font=dict(size=11.5)
         )
     )
+    if computed_chart_w is not None:
+        layout_kwargs["width"] = computed_chart_w
+
+    fig_hist.update_layout(**layout_kwargs)
     fig_hist.update_annotations(font=dict(size=12.5, color="#212529"))
-    fig_hist.update_yaxes(title_text="ราคา", row=1, col=1)
+    fig_hist.update_yaxes(title_text="ราคา", range=[y_min_auto, y_max_auto], autorange=False, row=1, col=1)
     fig_hist.update_yaxes(title_text="Volume", row=2, col=1)
     if show_sub_ind:
         fig_hist.update_yaxes(title_text="MACD", row=3, col=1)
         fig_hist.update_yaxes(title_text="RSI", range=[0, 100], row=4, col=1)
-        fig_hist.update_xaxes(title_text="วัน / เวลา", row=4, col=1)
+        fig_hist.update_xaxes(title_text="วัน / เวลา", nticks=min(len(sig_df), 24), row=4, col=1)
     else:
-        fig_hist.update_xaxes(title_text="วัน / เวลา", row=2, col=1)
+        fig_hist.update_xaxes(title_text="วัน / เวลา", nticks=min(len(sig_df), 24), row=2, col=1)
 
-    st.plotly_chart(fig_hist, use_container_width=True)
+    if auto_expand_x and computed_chart_w is not None:
+        st.caption("↔️ โหมดขยายอัตโนมัติเปิดอยู่: สามารถใช้แถบเลื่อนด้านล่างกราฟ, ลากเลื่อนบนกราฟ หรือเลื่อนบาร์แนวนอนของกรอบกราฟได้ทันที")
+        st.markdown('<div style="width: 100%; overflow-x: auto; border: 1px solid #e9ecef; border-radius: 8px; padding: 6px; background: #ffffff;">', unsafe_allow_html=True)
+        st.plotly_chart(fig_hist, use_container_width=False, config={"scrollZoom": True, "displayModeBar": True})
+        st.markdown('</div>', unsafe_allow_html=True)
+    else:
+        st.plotly_chart(fig_hist, use_container_width=True, config={"scrollZoom": True, "displayModeBar": True})
 
     active_signals_df = sig_df[sig_df["Signal"].isin(["BUY", "SELL"])].tail(10).iloc[::-1]
     if not active_signals_df.empty:

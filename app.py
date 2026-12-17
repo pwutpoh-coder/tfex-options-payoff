@@ -257,6 +257,125 @@ def get_status_badge_html(status_str):
         return f'<span class="badge-status-close">■ {s_val}</span>'
     return f'<span>{s_val}</span>'
 
+# --- ฟังก์ชันคำนวณ Indicator และสัญญาณซื้อ-ขายแบบลด Noise เน้นความแม่นยำ ---
+def compute_low_noise_signals(df_in, ema_fast=20, ema_slow=50, ema_trend=100,
+                              macd_fast=12, macd_slow=26, macd_sig=9,
+                              rsi_len=14, min_cooldown=4, require_close_confirm=True):
+    df = df_in.copy()
+    close = pd.to_numeric(df["Close"], errors="coerce")
+    high = pd.to_numeric(df["High"], errors="coerce")
+    low = pd.to_numeric(df["Low"], errors="coerce")
+
+    # 1. EMA (Fast, Slow, Trend Filter)
+    ema_f = close.ewm(span=ema_fast, adjust=False).mean()
+    ema_s = close.ewm(span=ema_slow, adjust=False).mean()
+    ema_t = close.ewm(span=ema_trend, adjust=False).mean()
+    ema_t_slope = ema_t - ema_t.shift(2)
+
+    # 2. MACD (12, 26, 9) + Zero-Line & Histogram Momentum Filter
+    ema_m_fast = close.ewm(span=macd_fast, adjust=False).mean()
+    ema_m_slow = close.ewm(span=macd_slow, adjust=False).mean()
+    macd_line = ema_m_fast - ema_m_slow
+    signal_line = macd_line.ewm(span=macd_sig, adjust=False).mean()
+    macd_hist = macd_line - signal_line
+    hist_rising = (macd_hist > macd_hist.shift(1)) & (macd_hist.shift(1) > macd_hist.shift(2))
+    hist_falling = (macd_hist < macd_hist.shift(1)) & (macd_hist.shift(1) < macd_hist.shift(2))
+
+    # 3. RSI (Wilder's Smoothing / EWM)
+    delta = close.diff()
+    gain = delta.clip(lower=0.0)
+    loss = -delta.clip(upper=0.0)
+    avg_gain = gain.ewm(alpha=1.0 / rsi_len, adjust=False).mean()
+    avg_loss = loss.ewm(alpha=1.0 / rsi_len, adjust=False).mean()
+    rs = avg_gain / avg_loss.replace(0.0, np.nan)
+    rsi = 100.0 - (100.0 / (1.0 + rs))
+    rsi = rsi.fillna(50.0)
+
+    # 4. โครงสร้างสัญญาณแบบลด Noise (เน้นซื้อที่ถูก/ย่อตัวในขาขึ้น และขายที่แพง/เด้งในขาลง)
+    # สัญญาณซื้อ (BUY):
+    # - โครงสร้างขาขึ้นชัดเจน: ราคาอยู่เหนือ EMA Trend และ EMA Fast >= EMA Slow (หรือกำลังตัดขึ้น)
+    # - จุดได้เปรียบด้านราคา (ซื้อให้ถูก/ย่อตัว): RSI อยู่โซน 35 - 58 (ไม่ไล่ซื้อตอน RSI ร้อนแรง > 68 และไม่รับมีดตอนพังหลุด 30) และกำลังฟื้นตัว (RSI > RSI[-1])
+    # - โมเมนตัม MACD สนับสนุน: MACD Line อยู่เหนือ Signal หรือกำลังตัดขึ้น และ Histogram ไม่หดตัวแรง
+    bull_trend = (close > ema_t) & (ema_t_slope >= 0) & (ema_f >= ema_s * 0.998)
+    bull_macd_cross = (macd_line > signal_line) & (macd_line.shift(1) <= signal_line.shift(1)) & (macd_line >= -abs(macd_line).rolling(20).mean() * 0.6)
+    bull_pullback_rebound = (
+        (close >= ema_f * 0.995) &
+        (rsi >= 36.0) & (rsi <= 58.0) & (rsi > rsi.shift(1)) &
+        (macd_hist > macd_hist.shift(1)) & (macd_line >= signal_line * 0.92)
+    )
+    raw_buy = bull_trend & (bull_macd_cross | bull_pullback_rebound)
+    if require_close_confirm:
+        raw_buy = raw_buy & (close > close.shift(1)) & (low >= low.shift(1) * 0.995)
+
+    # สัญญาณขาย (SELL):
+    # - โครงสร้างขาลงชัดเจน: ราคาอยู่ใต้ EMA Trend และ EMA Fast <= EMA Slow (หรือกำลังตัดลง)
+    # - จุดได้เปรียบด้านราคา (ขายให้สูง/เด้ง): RSI อยู่โซน 42 - 66 (ไม่ขายตอน RSI กดต่ำสุดจน Oversold < 30 ที่เสี่ยงเด้งกลับ และไม่ขายสวนตอนพุ่งแรงเกิน) และกำลังอ่อนแรง (RSI < RSI[-1])
+    # - โมเมนตัม MACD สนับสนุน: MACD Line อยู่ต่ำกว่า Signal หรือกำลังตัดลง และ Histogram กดตัวลง
+    bear_trend = (close < ema_t) & (ema_t_slope <= 0) & (ema_f <= ema_s * 1.002)
+    bear_macd_cross = (macd_line < signal_line) & (macd_line.shift(1) >= signal_line.shift(1)) & (macd_line <= abs(macd_line).rolling(20).mean() * 0.6)
+    bear_rebound_reject = (
+        (close <= ema_f * 1.005) &
+        (rsi >= 42.0) & (rsi <= 66.0) & (rsi < rsi.shift(1)) &
+        (macd_hist < macd_hist.shift(1)) & (macd_line <= signal_line * 1.08)
+    )
+    raw_sell = bear_trend & (bear_macd_cross | bear_rebound_reject)
+    if require_close_confirm:
+        raw_sell = raw_sell & (close < close.shift(1)) & (high <= high.shift(1) * 1.005)
+
+    # 5. Cooldown & Alternating Filter: ป้องกันสัญญาณถี่ซ้ำ และสลับทิศทางให้สอดคล้องรอบ (Buy -> Sell -> Buy)
+    signals = ["HOLD"] * len(df)
+    reasons = [""] * len(df)
+    last_sig = None
+    last_idx = -999
+
+    for i in range(len(df)):
+        if i < max(ema_trend, macd_slow + macd_sig, rsi_len) + 2:
+            continue
+        if (i - last_idx) < min_cooldown:
+            continue
+
+        is_b = bool(raw_buy.iloc[i])
+        is_s = bool(raw_sell.iloc[i])
+
+        # หากเกิดพร้อมกันในแท่งเดียวให้ยกเลิกเพื่อลดความกำกวม
+        if is_b and is_s:
+            continue
+
+        if is_b and last_sig != "BUY":
+            signals[i] = "BUY"
+            r_parts = ["EMA ขาขึ้น"]
+            if bool(bull_macd_cross.iloc[i]):
+                r_parts.append("MACD ตัดขึ้น")
+            else:
+                r_parts.append("ย่อตัวรับ EMA/MACD ดีดขึ้น")
+            r_parts.append(f"RSI {rsi.iloc[i]:.1f} (โซนเข้าซื้อได้เปรียบ)")
+            reasons[i] = " + ".join(r_parts)
+            last_sig = "BUY"
+            last_idx = i
+
+        elif is_s and last_sig != "SELL":
+            signals[i] = "SELL"
+            r_parts = ["EMA ขาลง"]
+            if bool(bear_macd_cross.iloc[i]):
+                r_parts.append("MACD ตัดลง")
+            else:
+                r_parts.append("เด้งชนแนวต้าน/MACD กดลง")
+            r_parts.append(f"RSI {rsi.iloc[i]:.1f} (โซนขายได้เปรียบ)")
+            reasons[i] = " + ".join(r_parts)
+            last_sig = "SELL"
+            last_idx = i
+
+    df["EMA_Fast"] = ema_f
+    df["EMA_Slow"] = ema_s
+    df["EMA_Trend"] = ema_t
+    df["MACD"] = macd_line
+    df["MACD_Signal"] = signal_line
+    df["MACD_Hist"] = macd_hist
+    df["RSI"] = rsi
+    df["Signal"] = signals
+    df["Signal_Reason"] = reasons
+    return df
+
 # --- ฟังก์ชันจัดการไฟล์พอร์ตและระบบสำรองข้อมูล ---
 ARCHIVE_FILE = "trade_history_archive.csv"
 BACKUP_DIR = "backup_portfolios"
@@ -656,7 +775,7 @@ with st.sidebar.form(key=f"trade_form_{st.session_state['form_key']}"):
                 st.session_state["form_key"] += 1
                 st.rerun()
 
-# --- กราฟข้อมูลราคาย้อนหลัง (เลือกได้หลาย Timeframe) ---
+# --- กราฟข้อมูลราคาย้อนหลัง (เลือกได้หลาย Timeframe + สัญญาณซื้อ-ขาย EMA / MACD / RSI แบบลด Noise) ---
 st.subheader(f"📉 กราฟข้อมูลราคาย้อนหลัง ({selected_market})")
 timeframe_map = {
     "5 นาที (ย้อนหลัง 5 วัน)": ("5d", "5m"),
@@ -679,38 +798,111 @@ with col_tf3:
 with col_tf4:
     show_sma50 = st.checkbox("SMA 50", value=False)
 
+with st.expander("🎯 ตั้งค่าสัญญาณซื้อ-ขาย (EMA + MACD + RSI โหมดลด Noise เน้นความแม่นยำ)", expanded=True):
+    s_c1, s_c2, s_c3, s_c4 = st.columns(4)
+    with s_c1:
+        show_trade_signals = st.checkbox("แสดงจุด BUY / SELL บนกราฟ", value=True)
+        min_cooldown_bars = st.number_input("เว้นระยะห่างขั้นต่ำ (แท่งเทียน)", min_value=1, max_value=30, value=4, step=1)
+    with s_c2:
+        ema_fast_len = st.number_input("EMA เร็ว (Fast)", min_value=5, max_value=50, value=20, step=1)
+        ema_slow_len = st.number_input("EMA ช้า (Slow)", min_value=10, max_value=120, value=50, step=1)
+    with s_c3:
+        ema_trend_len = st.number_input("EMA กรองเทรนด์หลัก", min_value=20, max_value=250, value=100, step=5)
+        rsi_period = st.number_input("RSI Period", min_value=5, max_value=30, value=14, step=1)
+    with s_c4:
+        show_sub_ind = st.checkbox("แสดงแผง MACD & RSI ด้านล่าง", value=True)
+        confirm_bar_close = st.checkbox("ยืนยันแท่งเทียนปิดตามทิศทาง", value=True)
+
 tf_period, tf_interval = timeframe_map[sel_tf_label]
 hist_series_df = get_historical_series(selected_market, tf_period, tf_interval)
 
 if not hist_series_df.empty and len(hist_series_df) >= 2:
+    sig_df = compute_low_noise_signals(
+        hist_series_df,
+        ema_fast=int(ema_fast_len),
+        ema_slow=int(ema_slow_len),
+        ema_trend=int(ema_trend_len),
+        macd_fast=12,
+        macd_slow=26,
+        macd_sig=9,
+        rsi_len=int(rsi_period),
+        min_cooldown=int(min_cooldown_bars),
+        require_close_confirm=bool(confirm_bar_close)
+    )
+
     price_fmt = "%.4f" if selected_market == "TFEX USD/THB" else "%.2f"
-    first_close = float(hist_series_df["Close"].iloc[0])
-    last_close = float(hist_series_df["Close"].iloc[-1])
-    high_val = float(hist_series_df["High"].max())
-    low_val = float(hist_series_df["Low"].min())
+    first_close = float(sig_df["Close"].iloc[0])
+    last_close = float(sig_df["Close"].iloc[-1])
+    high_val = float(sig_df["High"].max())
+    low_val = float(sig_df["Low"].min())
     pct_change = ((last_close - first_close) / first_close * 100.0) if first_close != 0 else 0.0
 
     m_col1, m_col2, m_col3, m_col4 = st.columns(4)
     m_col1.metric("ราคาล่าสุด", price_fmt % last_close, f"{pct_change:+.2f}%")
     m_col2.metric("สูงสุดในช่วง", price_fmt % high_val)
     m_col3.metric("ต่ำสุดในช่วง", price_fmt % low_val)
-    m_col4.metric("จำนวนแท่งข้อมูล", f"{len(hist_series_df):,}")
+    m_col4.metric("จำนวนแท่งข้อมูล", f"{len(sig_df):,}")
 
-    fig_hist = make_subplots(
-        rows=2, cols=1,
-        shared_xaxes=True,
-        vertical_spacing=0.04,
-        row_heights=[0.76, 0.24]
-    )
+    # การ์ดสรุปสัญญาณล่าสุด & ความพร้อมของ Indicator (EMA + MACD + RSI)
+    buy_rows = sig_df[sig_df["Signal"] == "BUY"]
+    sell_rows = sig_df[sig_df["Signal"] == "SELL"]
+    latest_rsi = float(sig_df["RSI"].iloc[-1])
+    latest_macd = float(sig_df["MACD"].iloc[-1])
+    latest_macdsig = float(sig_df["MACD_Signal"].iloc[-1])
+    latest_emaf = float(sig_df["EMA_Fast"].iloc[-1])
+    latest_emat = float(sig_df["EMA_Trend"].iloc[-1])
+
+    # ค้นหาสัญญาณล่าสุดที่เกิดขึ้นจริง
+    last_buy_idx = buy_rows.index[-1] if not buy_rows.empty else -1
+    last_sell_idx = sell_rows.index[-1] if not sell_rows.empty else -1
+
+    if last_buy_idx > last_sell_idx:
+        latest_action_badge = "🟢 แนะนำล่าสุด: BUY (เข้าซื้อสะสม/ย่อซื้อ)"
+        latest_action_detail = f"ราคา {price_fmt % float(sig_df.loc[last_buy_idx, 'Close'])} | {sig_df.loc[last_buy_idx, 'Signal_Reason']}"
+    elif last_sell_idx > last_buy_idx:
+        latest_action_badge = "🔴 แนะนำล่าสุด: SELL (ขายทำกำไร/ชอร์ตตามเทรนด์ลง)"
+        latest_action_detail = f"ราคา {price_fmt % float(sig_df.loc[last_sell_idx, 'Close'])} | {sig_df.loc[last_sell_idx, 'Signal_Reason']}"
+    else:
+        latest_action_badge = "⚪ สถานะปัจจุบัน: HOLD / รอจุดได้เปรียบ"
+        latest_action_detail = "รอโครงสร้าง EMA + MACD + RSI สอดคล้องกันเพื่อลดความเสี่ยงสัญญาณหลอก"
+
+    sig_c1, sig_c2, sig_c3, sig_c4 = st.columns([1.6, 1.0, 1.0, 1.0])
+    with sig_c1:
+        st.info(f"**{latest_action_badge}**\n\n{latest_action_detail}")
+    with sig_c2:
+        ema_bias = "ขาขึ้น (เหนือ EMA)" if last_close >= latest_emat else "ขาลง (ใต้ EMA)"
+        st.metric("โครงสร้าง EMA", ema_bias, f"Fast {price_fmt % latest_emaf}")
+    with sig_c3:
+        macd_bias = "MACD > Signal" if latest_macd >= latest_macdsig else "MACD < Signal"
+        st.metric("โมเมนตัม MACD", macd_bias, f"{latest_macd:+.4f}" if selected_market == "TFEX USD/THB" else f"{latest_macd:+.2f}")
+    with sig_c4:
+        rsi_zone = "โซนย่อซื้อได้เปรียบ" if 36 <= latest_rsi <= 58 else ("โซนขายเด้งได้เปรียบ" if 42 <= latest_rsi <= 66 else ("Overbought" if latest_rsi > 70 else ("Oversold" if latest_rsi < 30 else "กลาง")))
+        st.metric("RSI ปัจจุบัน", f"{latest_rsi:.1f}", rsi_zone)
+
+    if show_sub_ind:
+        fig_hist = make_subplots(
+            rows=4, cols=1,
+            shared_xaxes=True,
+            vertical_spacing=0.035,
+            row_heights=[0.50, 0.14, 0.18, 0.18],
+            subplot_titles=("ราคา & สัญญาณซื้อ-ขาย", "Volume", "MACD (12, 26, 9)", f"RSI ({int(rsi_period)})")
+        )
+    else:
+        fig_hist = make_subplots(
+            rows=2, cols=1,
+            shared_xaxes=True,
+            vertical_spacing=0.04,
+            row_heights=[0.76, 0.24]
+        )
 
     if chart_style == "แท่งเทียน (Candlestick)":
         fig_hist.add_trace(
             go.Candlestick(
-                x=hist_series_df["Timestamp"],
-                open=hist_series_df["Open"],
-                high=hist_series_df["High"],
-                low=hist_series_df["Low"],
-                close=hist_series_df["Close"],
+                x=sig_df["Timestamp"],
+                open=sig_df["Open"],
+                high=sig_df["High"],
+                low=sig_df["Low"],
+                close=sig_df["Close"],
                 name=selected_market,
                 increasing_line_color="#2b8a3e",
                 increasing_fillcolor="#40c057",
@@ -722,8 +914,8 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
     else:
         fig_hist.add_trace(
             go.Scatter(
-                x=hist_series_df["Timestamp"],
-                y=hist_series_df["Close"],
+                x=sig_df["Timestamp"],
+                y=sig_df["Close"],
                 mode="lines",
                 name=f"{selected_market} Close",
                 line=dict(color="#1c7ed6", width=2.2)
@@ -731,11 +923,11 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
             row=1, col=1
         )
 
-    if show_sma20 and len(hist_series_df) >= 20:
-        sma20_series = hist_series_df["Close"].rolling(window=20).mean()
+    if show_sma20 and len(sig_df) >= 20:
+        sma20_series = sig_df["Close"].rolling(window=20).mean()
         fig_hist.add_trace(
             go.Scatter(
-                x=hist_series_df["Timestamp"],
+                x=sig_df["Timestamp"],
                 y=sma20_series,
                 mode="lines",
                 name="SMA 20",
@@ -744,11 +936,11 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
             row=1, col=1
         )
 
-    if show_sma50 and len(hist_series_df) >= 50:
-        sma50_series = hist_series_df["Close"].rolling(window=50).mean()
+    if show_sma50 and len(sig_df) >= 50:
+        sma50_series = sig_df["Close"].rolling(window=50).mean()
         fig_hist.add_trace(
             go.Scatter(
-                x=hist_series_df["Timestamp"],
+                x=sig_df["Timestamp"],
                 y=sma50_series,
                 mode="lines",
                 name="SMA 50",
@@ -757,14 +949,76 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
             row=1, col=1
         )
 
+    # เส้น EMA หลักที่ใช้กรองสัญญาณ
+    fig_hist.add_trace(
+        go.Scatter(
+            x=sig_df["Timestamp"],
+            y=sig_df["EMA_Fast"],
+            mode="lines",
+            name=f"EMA {int(ema_fast_len)}",
+            line=dict(color="#0ca678", width=1.5)
+        ),
+        row=1, col=1
+    )
+    fig_hist.add_trace(
+        go.Scatter(
+            x=sig_df["Timestamp"],
+            y=sig_df["EMA_Trend"],
+            mode="lines",
+            name=f"EMA Trend {int(ema_trend_len)}",
+            line=dict(color="#364fc7", width=1.7, dash="dot")
+        ),
+        row=1, col=1
+    )
+
+    # จุดแนะนำ BUY (ซื้อเมื่อได้เปรียบ/ย่อตัวในขาขึ้น) และ SELL (ขายเมื่อได้เปรียบ/เด้งในขาลง)
+    if show_trade_signals:
+        price_span = max(high_val - low_val, last_close * 0.002)
+        buy_offset = price_span * 0.025
+        sell_offset = price_span * 0.025
+
+        if not buy_rows.empty:
+            fig_hist.add_trace(
+                go.Scatter(
+                    x=buy_rows["Timestamp"],
+                    y=buy_rows["Low"] - buy_offset,
+                    mode="markers+text",
+                    name="สัญญาณ BUY (เข้าซื้อ)",
+                    marker=dict(symbol="triangle-up", size=13, color="#1b5e20", line=dict(color="#ffffff", width=1)),
+                    text=["BUY"] * len(buy_rows),
+                    textposition="bottom center",
+                    textfont=dict(size=10, color="#1b5e20"),
+                    customdata=buy_rows["Signal_Reason"],
+                    hovertemplate="<b>BUY</b><br>ราคา: %{y:.4f}<br>เหตุผล: %{customdata}<extra></extra>"
+                ),
+                row=1, col=1
+            )
+
+        if not sell_rows.empty:
+            fig_hist.add_trace(
+                go.Scatter(
+                    x=sell_rows["Timestamp"],
+                    y=sell_rows["High"] + sell_offset,
+                    mode="markers+text",
+                    name="สัญญาณ SELL (ขาย)",
+                    marker=dict(symbol="triangle-down", size=13, color="#c92a2a", line=dict(color="#ffffff", width=1)),
+                    text=["SELL"] * len(sell_rows),
+                    textposition="top center",
+                    textfont=dict(size=10, color="#c92a2a"),
+                    customdata=sell_rows["Signal_Reason"],
+                    hovertemplate="<b>SELL</b><br>ราคา: %{y:.4f}<br>เหตุผล: %{customdata}<extra></extra>"
+                ),
+                row=1, col=1
+            )
+
     vol_colors = [
         "#40c057" if c >= o else "#fa5252"
-        for c, o in zip(hist_series_df["Close"], hist_series_df["Open"])
+        for c, o in zip(sig_df["Close"], sig_df["Open"])
     ]
     fig_hist.add_trace(
         go.Bar(
-            x=hist_series_df["Timestamp"],
-            y=hist_series_df["Volume"].fillna(0),
+            x=sig_df["Timestamp"],
+            y=sig_df["Volume"].fillna(0),
             name="Volume",
             marker_color=vol_colors,
             opacity=0.65
@@ -772,23 +1026,96 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
         row=2, col=1
     )
 
+    if show_sub_ind:
+        hist_colors = ["#2b8a3e" if v >= 0 else "#c92a2a" for v in sig_df["MACD_Hist"].fillna(0)]
+        fig_hist.add_trace(
+            go.Bar(
+                x=sig_df["Timestamp"],
+                y=sig_df["MACD_Hist"],
+                name="MACD Hist",
+                marker_color=hist_colors,
+                opacity=0.55
+            ),
+            row=3, col=1
+        )
+        fig_hist.add_trace(
+            go.Scatter(
+                x=sig_df["Timestamp"],
+                y=sig_df["MACD"],
+                mode="lines",
+                name="MACD",
+                line=dict(color="#1c7ed6", width=1.6)
+            ),
+            row=3, col=1
+        )
+        fig_hist.add_trace(
+            go.Scatter(
+                x=sig_df["Timestamp"],
+                y=sig_df["MACD_Signal"],
+                mode="lines",
+                name="Signal",
+                line=dict(color="#f59f00", width=1.5, dash="dash")
+            ),
+            row=3, col=1
+        )
+
+        fig_hist.add_trace(
+            go.Scatter(
+                x=sig_df["Timestamp"],
+                y=sig_df["RSI"],
+                mode="lines",
+                name="RSI",
+                line=dict(color="#7950f2", width=1.8)
+            ),
+            row=4, col=1
+        )
+        fig_hist.add_hline(y=70, line_dash="dot", line_color="#c92a2a", line_width=1, row=4, col=1)
+        fig_hist.add_hline(y=50, line_dash="dash", line_color="#868e96", line_width=1, row=4, col=1)
+        fig_hist.add_hline(y=30, line_dash="dot", line_color="#2b8a3e", line_width=1, row=4, col=1)
+
     fig_hist.update_layout(
         title=dict(
-            text=f"ราคาย้อนหลัง {selected_market} — Timeframe: {sel_tf_label}",
-            y=0.97, x=0.0, xanchor="left", yanchor="top"
+            text=f"ราคาย้อนหลัง {selected_market} — Timeframe: {sel_tf_label} (BUY: {len(buy_rows)} | SELL: {len(sell_rows)})",
+            y=0.98, x=0.0, xanchor="left", yanchor="top"
         ),
         xaxis_rangeslider_visible=False,
         hovermode="x unified",
         template="plotly_white",
-        height=490,
-        margin=dict(t=55, b=35, l=45, r=35),
+        height=740 if show_sub_ind else 490,
+        margin=dict(t=65, b=35, l=45, r=35),
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
     )
     fig_hist.update_yaxes(title_text="ราคา", row=1, col=1)
     fig_hist.update_yaxes(title_text="Volume", row=2, col=1)
-    fig_hist.update_xaxes(title_text="วัน / เวลา", row=2, col=1)
+    if show_sub_ind:
+        fig_hist.update_yaxes(title_text="MACD", row=3, col=1)
+        fig_hist.update_yaxes(title_text="RSI", range=[0, 100], row=4, col=1)
+        fig_hist.update_xaxes(title_text="วัน / เวลา", row=4, col=1)
+    else:
+        fig_hist.update_xaxes(title_text="วัน / เวลา", row=2, col=1)
 
     st.plotly_chart(fig_hist, use_container_width=True)
+
+    # ตารางประวัติสัญญาณ BUY / SELL ล่าสุด (สูงสุด 10 จุดล่าสุด)
+    active_signals_df = sig_df[sig_df["Signal"].isin(["BUY", "SELL"])].tail(10).iloc[::-1]
+    if not active_signals_df.empty:
+        with st.expander("📋 ประวัติสัญญาณ BUY / SELL ล่าสุด (คัดกรองด้วย EMA + MACD + RSI)", expanded=False):
+            sig_table_rows = []
+            for _, srow in active_signals_df.iterrows():
+                s_code = srow["Signal"]
+                s_badge = '<span class="badge-status-open">▲ BUY</span>' if s_code == "BUY" else '<span class="badge-short-call">▼ SELL</span>'
+                sig_table_rows.append({
+                    "วัน / เวลา": str(srow["Timestamp"]),
+                    "สัญญาณ": s_badge,
+                    "ราคาปิด": price_fmt % float(srow["Close"]),
+                    "RSI": f"{float(srow['RSI']):.1f}",
+                    "MACD Hist": f"{float(srow['MACD_Hist']):+.4f}" if selected_market == "TFEX USD/THB" else f"{float(srow['MACD_Hist']):+.2f}",
+                    "เหตุผลสัญญาณ": srow["Signal_Reason"]
+                })
+            st.markdown(
+                f'<div class="scrollable-table-container">{pd.DataFrame(sig_table_rows).to_html(escape=False, index=False)}</div>',
+                unsafe_allow_html=True
+            )
 else:
     st.info("ไม่สามารถโหลดข้อมูลราคาย้อนหลังสำหรับ Timeframe นี้ได้ในขณะนี้ โปรดลองเปลี่ยน Timeframe หรือกดรีเฟรชราคา")
 

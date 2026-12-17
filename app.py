@@ -25,9 +25,51 @@ st.markdown("""
     <style>
     .stMetric {
         background-color: #f8f9fa;
-        padding: 8px;
-        border-radius: 6px;
+        padding: 10px 12px;
+        border-radius: 8px;
+        border: 1px solid #e9ecef;
         box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+    }
+    .stMetric [data-testid="stMetricLabel"] {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-size: 13px;
+    }
+    .stMetric [data-testid="stMetricValue"] {
+        font-size: 20px;
+        font-weight: 700;
+        line-height: 1.25;
+    }
+    .stMetric [data-testid="stMetricDelta"] {
+        font-size: 12px;
+        white-space: normal;
+        line-height: 1.25;
+    }
+    .sig-status-box {
+        background-color: #f0f7ff;
+        border: 1px solid #bae6fd;
+        border-left: 5px solid #0284c7;
+        border-radius: 8px;
+        padding: 10px 14px;
+        line-height: 1.45;
+        font-size: 13.5px;
+        color: #0f172a;
+        margin-bottom: 6px;
+    }
+    .sig-status-title {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-weight: 700;
+        font-size: 14px;
+        margin-bottom: 4px;
+        color: #0369a1;
+    }
+    .sig-status-sub {
+        font-size: 12.5px;
+        color: #334155;
+        word-break: break-word;
     }
     .badge-long-fu { background-color: #e2f0d9; color: #385723; padding: 2px 6px; border-radius: 4px; font-weight: 600; font-size: 11px; display: inline-block; }
     .badge-short-fu { background-color: #fce4d6; color: #c65911; padding: 2px 6px; border-radius: 4px; font-weight: 600; font-size: 11px; display: inline-block; }
@@ -229,6 +271,9 @@ st.markdown("""
         .main .block-container {
             padding-left: 1rem;
             padding-right: 1rem;
+        }
+        .stMetric [data-testid="stMetricValue"] {
+            font-size: 17px;
         }
     }
     </style>
@@ -764,7 +809,7 @@ with st.sidebar.form(key=f"trade_form_{st.session_state['form_key']}"):
                 st.session_state["form_key"] += 1
                 st.rerun()
 
-# --- กราฟข้อมูลราคาย้อนหลัง (เลือกได้หลาย Timeframe + สัญญาณซื้อ-ขาย EMA / MACD / RSI แบบลด Noise) ---
+# --- กราฟข้อมูลราคาย้อนหลัง (เลือกได้หลาย Timeframe + ปรับระยะห่างห่าง/ชิด + สัญญาณซื้อ-ขาย EMA / MACD / RSI แบบลด Noise) ---
 st.subheader(f"📉 กราฟข้อมูลราคาย้อนหลัง ({selected_market})")
 timeframe_map = {
     "5 นาที (ย้อนหลัง 5 วัน)": ("5d", "5m"),
@@ -777,15 +822,32 @@ timeframe_map = {
     "1 เดือน (ย้อนหลัง 5 ปี)": ("5y", "1mo"),
 }
 
-col_tf1, col_tf2, col_tf3, col_tf4 = st.columns([1.6, 1.1, 0.9, 0.9])
+spacing_options = [
+    "ห่างกัน (สบายตา / ไม่ถีบกัน)",
+    "มาตรฐาน",
+    "ชิดกัน (กระชับ)"
+]
+if "chart_spacing_mode" not in st.session_state:
+    st.session_state["chart_spacing_mode"] = "ห่างกัน (สบายตา / ไม่ถีบกัน)"
+
+col_tf1, col_tf2, col_tf3, col_tf4, col_tf5 = st.columns([1.5, 1.05, 1.2, 0.75, 0.75])
 with col_tf1:
     sel_tf_label = st.selectbox("เลือก Timeframe", options=list(timeframe_map.keys()), index=4)
 with col_tf2:
     chart_style = st.selectbox("รูปแบบกราฟ", options=["แท่งเทียน (Candlestick)", "เส้นราคาปิด (Line)"], index=0)
 with col_tf3:
-    show_sma20 = st.checkbox("SMA 20", value=True)
+    sel_spacing_mode = st.selectbox("ระยะห่างกราฟ", options=spacing_options, key="chart_spacing_mode")
 with col_tf4:
-    show_sma50 = st.checkbox("SMA 50", value=False)
+    st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+    if st.button("↔️ สลับห่าง/ชิด", use_container_width=True, help="กดเพื่อสลับระหว่างกราฟห่างกันกับชิดกัน"):
+        curr_idx = spacing_options.index(st.session_state["chart_spacing_mode"])
+        st.session_state["chart_spacing_mode"] = spacing_options[(curr_idx + 1) % len(spacing_options)]
+        st.rerun()
+with col_tf5:
+    st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+    show_sma20 = st.checkbox("SMA 20", value=True)
+
+show_sma50 = st.checkbox("แสดงเส้น SMA 50 บนกราฟราคา", value=False)
 
 with st.expander("🎯 ตั้งค่าสัญญาณซื้อ-ขาย (EMA + MACD + RSI โหมดลด Noise เน้นความแม่นยำ)", expanded=True):
     s_c1, s_c2, s_c3, s_c4 = st.columns(4)
@@ -826,11 +888,14 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
     low_val = float(sig_df["Low"].min())
     pct_change = ((last_close - first_close) / first_close * 100.0) if first_close != 0 else 0.0
 
-    m_col1, m_col2, m_col3, m_col4 = st.columns(4)
+    # แถบ Metric ด้านบนกราฟ จัดระยะห่างชัดเจน ไม่ทับกัน
+    m_col1, m_col2, m_col3, m_col4 = st.columns(4, gap="small")
     m_col1.metric("ราคาล่าสุด", price_fmt % last_close, f"{pct_change:+.2f}%")
     m_col2.metric("สูงสุดในช่วง", price_fmt % high_val)
     m_col3.metric("ต่ำสุดในช่วง", price_fmt % low_val)
     m_col4.metric("จำนวนแท่งข้อมูล", f"{len(sig_df):,}")
+
+    st.markdown("<div style='height: 6px;'></div>", unsafe_allow_html=True)
 
     buy_rows = sig_df[sig_df["Signal"] == "BUY"]
     sell_rows = sig_df[sig_df["Signal"] == "SELL"]
@@ -844,42 +909,84 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
     last_sell_idx = sell_rows.index[-1] if not sell_rows.empty else -1
 
     if last_buy_idx > last_sell_idx:
-        latest_action_badge = "🟢 แนะนำล่าสุด: BUY (เข้าซื้อสะสม/ย่อซื้อ)"
+        latest_action_title = "🟢 แนะนำล่าสุด: BUY (เข้าซื้อสะสม/ย่อซื้อ)"
         latest_action_detail = f"ราคา {price_fmt % float(sig_df.loc[last_buy_idx, 'Close'])} | {sig_df.loc[last_buy_idx, 'Signal_Reason']}"
     elif last_sell_idx > last_buy_idx:
-        latest_action_badge = "🔴 แนะนำล่าสุด: SELL (ขายทำกำไร/ชอร์ตตามเทรนด์ลง)"
+        latest_action_title = "🔴 แนะนำล่าสุด: SELL (ขายทำกำไร/ชอร์ตตามเทรนด์ลง)"
         latest_action_detail = f"ราคา {price_fmt % float(sig_df.loc[last_sell_idx, 'Close'])} | {sig_df.loc[last_sell_idx, 'Signal_Reason']}"
     else:
-        latest_action_badge = "⚪ สถานะปัจจุบัน: HOLD / รอจุดได้เปรียบ"
+        latest_action_title = "⚪ สถานะปัจจุบัน: HOLD / รอจุดได้เปรียบ"
         latest_action_detail = "รอโครงสร้าง EMA + MACD + RSI สอดคล้องกันเพื่อลดความเสี่ยงสัญญาณหลอก"
 
-    sig_c1, sig_c2, sig_c3, sig_c4 = st.columns([1.6, 1.0, 1.0, 1.0])
+    # แถบสถานะสัญญาณและตัวชี้วัด จัดเป็นคอลัมน์แยกอิสระ ไม่ให้ข้อความซ้อนทับกัน
+    sig_c1, sig_c2, sig_c3, sig_c4 = st.columns([1.7, 0.8, 0.8, 0.8], gap="small")
     with sig_c1:
-        st.info(f"**{latest_action_badge}**\n\n{latest_action_detail}")
+        st.markdown(
+            f"""
+            <div class="sig-status-box">
+                <div class="sig-status-title">{latest_action_title}</div>
+                <div class="sig-status-sub">{latest_action_detail}</div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
     with sig_c2:
-        ema_bias = "ขาขึ้น (เหนือ EMA)" if last_close >= latest_emat else "ขาลง (ใต้ EMA)"
-        st.metric("โครงสร้าง EMA", ema_bias, f"Fast {price_fmt % latest_emaf}")
+        ema_bias = "ขาขึ้น" if last_close >= latest_emat else "ขาลง"
+        st.metric("EMA เทรนด์", ema_bias, f"Fast {price_fmt % latest_emaf}")
     with sig_c3:
-        macd_bias = "MACD > Signal" if latest_macd >= latest_macdsig else "MACD < Signal"
-        st.metric("โมเมนตัม MACD", macd_bias, f"{latest_macd:+.4f}" if selected_market == "TFEX USD/THB" else f"{latest_macd:+.2f}")
+        macd_bias = "ตัดขึ้น" if latest_macd >= latest_macdsig else "ตัดลง"
+        st.metric("MACD", macd_bias, f"{latest_macd:+.4f}" if selected_market == "TFEX USD/THB" else f"{latest_macd:+.2f}")
     with sig_c4:
-        rsi_zone = "โซนย่อซื้อได้เปรียบ" if 34 <= latest_rsi <= 62 else ("โซนขายเด้งได้เปรียบ" if 38 <= latest_rsi <= 68 else ("Overbought" if latest_rsi > 70 else ("Oversold" if latest_rsi < 30 else "กลาง")))
-        st.metric("RSI ปัจจุบัน", f"{latest_rsi:.1f}", rsi_zone)
+        rsi_zone = "ย่อซื้อ" if 34 <= latest_rsi <= 62 else ("ขายเด้ง" if 38 <= latest_rsi <= 68 else ("Overbought" if latest_rsi > 70 else ("Oversold" if latest_rsi < 30 else "กลาง")))
+        st.metric("RSI", f"{latest_rsi:.1f}", rsi_zone)
+
+    # ตั้งค่าระยะห่างของกราฟตามโหมดที่เลือก (ห่างกัน / มาตรฐาน / ชิดกัน)
+    if sel_spacing_mode == "ห่างกัน (สบายตา / ไม่ถีบกัน)":
+        v_spacing = 0.085 if show_sub_ind else 0.10
+        row_heights_4 = [0.46, 0.14, 0.20, 0.20]
+        row_heights_2 = [0.74, 0.26]
+        chart_h = 900 if show_sub_ind else 600
+        sig_offset_mult = 0.055
+        marker_sz = 16
+        sig_font_sz = 11
+        top_margin = 95
+        legend_y = 1.06
+    elif sel_spacing_mode == "ชิดกัน (กระชับ)":
+        v_spacing = 0.022 if show_sub_ind else 0.025
+        row_heights_4 = [0.53, 0.13, 0.17, 0.17]
+        row_heights_2 = [0.79, 0.21]
+        chart_h = 680 if show_sub_ind else 450
+        sig_offset_mult = 0.024
+        marker_sz = 14
+        sig_font_sz = 10
+        top_margin = 75
+        legend_y = 1.03
+    else:  # มาตรฐาน
+        v_spacing = 0.048 if show_sub_ind else 0.055
+        row_heights_4 = [0.50, 0.14, 0.18, 0.18]
+        row_heights_2 = [0.76, 0.24]
+        chart_h = 780 if show_sub_ind else 520
+        sig_offset_mult = 0.038
+        marker_sz = 15
+        sig_font_sz = 10.5
+        top_margin = 85
+        legend_y = 1.045
 
     if show_sub_ind:
         fig_hist = make_subplots(
             rows=4, cols=1,
             shared_xaxes=True,
-            vertical_spacing=0.035,
-            row_heights=[0.50, 0.14, 0.18, 0.18],
+            vertical_spacing=v_spacing,
+            row_heights=row_heights_4,
             subplot_titles=("ราคา & สัญญาณซื้อ-ขาย", "Volume", "MACD (12, 26, 9)", f"RSI ({int(rsi_period)})")
         )
     else:
         fig_hist = make_subplots(
             rows=2, cols=1,
             shared_xaxes=True,
-            vertical_spacing=0.04,
-            row_heights=[0.76, 0.24]
+            vertical_spacing=v_spacing,
+            row_heights=row_heights_2,
+            subplot_titles=("ราคา & สัญญาณซื้อ-ขาย", "Volume")
         )
 
     if chart_style == "แท่งเทียน (Candlestick)":
@@ -957,11 +1064,11 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
         row=1, col=1
     )
 
-    # สัญลักษณ์ BUY และ SELL บนกราฟให้มองเห็นชัดเจนทันที
+    # สัญลักษณ์ BUY และ SELL บนกราฟให้มองเห็นชัดเจน และปรับระยะเยื้องตามโหมดห่าง/ชิด
     if show_trade_signals:
         price_span = max(high_val - low_val, last_close * 0.005)
-        buy_y = np.minimum(sig_df.loc[buy_rows.index, "Low"], sig_df.loc[buy_rows.index, "Close"]) - (price_span * 0.035) if not buy_rows.empty else []
-        sell_y = np.maximum(sig_df.loc[sell_rows.index, "High"], sig_df.loc[sell_rows.index, "Close"]) + (price_span * 0.035) if not sell_rows.empty else []
+        buy_y = np.minimum(sig_df.loc[buy_rows.index, "Low"], sig_df.loc[buy_rows.index, "Close"]) - (price_span * sig_offset_mult) if not buy_rows.empty else []
+        sell_y = np.maximum(sig_df.loc[sell_rows.index, "High"], sig_df.loc[sell_rows.index, "Close"]) + (price_span * sig_offset_mult) if not sell_rows.empty else []
 
         if not buy_rows.empty:
             fig_hist.add_trace(
@@ -970,10 +1077,10 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
                     y=buy_y,
                     mode="markers+text",
                     name="▲ BUY (สัญญาณซื้อ)",
-                    marker=dict(symbol="triangle-up", size=16, color="#12b886", line=dict(color="#1b4332", width=1.5)),
+                    marker=dict(symbol="triangle-up", size=marker_sz, color="#12b886", line=dict(color="#1b4332", width=1.5)),
                     text=["▲ BUY"] * len(buy_rows),
                     textposition="bottom center",
-                    textfont=dict(size=11, color="#1b5e20", family="Arial Black"),
+                    textfont=dict(size=sig_font_sz, color="#1b5e20", family="Arial Black"),
                     customdata=buy_rows["Signal_Reason"],
                     hovertemplate="<b>▲ BUY</b><br>ราคา: %{y:.4f}<br>เหตุผล: %{customdata}<extra></extra>"
                 ),
@@ -987,10 +1094,10 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
                     y=sell_y,
                     mode="markers+text",
                     name="▼ SELL (สัญญาณขาย)",
-                    marker=dict(symbol="triangle-down", size=16, color="#fa5252", line=dict(color="#7f1d1d", width=1.5)),
+                    marker=dict(symbol="triangle-down", size=marker_sz, color="#fa5252", line=dict(color="#7f1d1d", width=1.5)),
                     text=["▼ SELL"] * len(sell_rows),
                     textposition="top center",
-                    textfont=dict(size=11, color="#c92a2a", family="Arial Black"),
+                    textfont=dict(size=sig_font_sz, color="#c92a2a", family="Arial Black"),
                     customdata=sell_rows["Signal_Reason"],
                     hovertemplate="<b>▼ SELL</b><br>ราคา: %{y:.4f}<br>เหตุผล: %{customdata}<extra></extra>"
                 ),
@@ -1061,16 +1168,28 @@ if not hist_series_df.empty and len(hist_series_df) >= 2:
 
     fig_hist.update_layout(
         title=dict(
-            text=f"ราคาย้อนหลัง {selected_market} — Timeframe: {sel_tf_label} (▲ BUY: {len(buy_rows)} | ▼ SELL: {len(sell_rows)})",
-            y=0.98, x=0.0, xanchor="left", yanchor="top"
+            text=f"ราคาย้อนหลัง {selected_market} • {sel_tf_label} (▲ BUY: {len(buy_rows)} | ▼ SELL: {len(sell_rows)})",
+            y=0.99, x=0.0, xanchor="left", yanchor="top",
+            font=dict(size=15)
         ),
         xaxis_rangeslider_visible=False,
         hovermode="x unified",
         template="plotly_white",
-        height=760 if show_sub_ind else 510,
-        margin=dict(t=65, b=35, l=45, r=35),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+        height=chart_h,
+        margin=dict(t=top_margin, b=40, l=50, r=35),
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=legend_y,
+            xanchor="left",
+            x=0.0,
+            bgcolor="rgba(255,255,255,0.85)",
+            bordercolor="#e9ecef",
+            borderwidth=1,
+            font=dict(size=11.5)
+        )
     )
+    fig_hist.update_annotations(font=dict(size=12.5, color="#212529"))
     fig_hist.update_yaxes(title_text="ราคา", row=1, col=1)
     fig_hist.update_yaxes(title_text="Volume", row=2, col=1)
     if show_sub_ind:
